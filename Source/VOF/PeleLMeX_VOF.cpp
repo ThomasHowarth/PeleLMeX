@@ -156,8 +156,14 @@ PeleLM::fillVOFMixture(
     a_mf, amrex::IntVect(nGhost),
     [ma, a_liq, a_gas,
      a_harmonic] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-      ma[box_no](i, j, k) =
-        PLIC::mixture(ma[box_no](i, j, k), a_liq, a_gas, a_harmonic != 0);
+      const amrex::Real F = ma[box_no](i, j, k);
+      if (a_harmonic != 0) {
+        // 1/m = F/liq + (1-F)/gas, with F held to [0,1] as PLIC::mixture does
+        const amrex::Real f = amrex::Clamp(F, 0.0, 1.0);
+        ma[box_no](i, j, k) = a_liq * a_gas / (f * a_gas + (1.0 - f) * a_liq);
+      } else {
+        ma[box_no](i, j, k) = PLIC::mixture(F, a_liq, a_gas);
+      }
     });
   amrex::Gpu::streamSynchronize();
 }
@@ -278,7 +284,8 @@ PeleLM::VOFMomentumAdvTerm(
   auto& mflux = advData->vof_mflux;
   auto& pflux = advData->vof_pflux;
   for (int lev = 0; lev <= finest_level; ++lev) {
-    // F at t^n, as given to the VOF step
+    // The faces away from the interface are those the cuts marked: F is not
+    // needed, only its boxes
     const auto& vof = m_leveldata_old[lev]->vof;
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
@@ -292,7 +299,6 @@ PeleLM::VOFMomentumAdvTerm(
         AMREX_D_DECL(
           mflux[lev][0].const_array(mfi), mflux[lev][1].const_array(mfi),
           mflux[lev][2].const_array(mfi)),
-        vof.const_array(mfi),
         AMREX_D_DECL(
           a_faces[lev][0].const_array(mfi), a_faces[lev][1].const_array(mfi),
           a_faces[lev][2].const_array(mfi)));
