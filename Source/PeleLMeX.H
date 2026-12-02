@@ -30,7 +30,6 @@
 #include <PelePhysics.H>
 #include <PMFData.H>
 #include <PltFileManager.H>
-#include <turbinflow.H>
 #include <ReactorBase.H>
 #include <TurbForcing.H>
 #include <Utilities.H>
@@ -63,6 +62,10 @@ class SootModel;
 class BPatch;
 
 const std::string PrettyLine = " " + std::string(78, '=') + "\n";
+
+namespace pele::physics::turbinflow {
+struct TurbInflow;
+} // namespace pele::physics::turbinflow
 
 class PeleLM : public amrex::AmrCore
 {
@@ -2232,7 +2235,7 @@ public:
   std::unique_ptr<pele::physics::reactions::ReactorBase> m_reactor;
 
   // Turbulence injection
-  pele::physics::turbinflow::TurbInflow turb_inflow;
+  std::unique_ptr<pele::physics::turbinflow::TurbInflow> turb_inflow;
   pele::physics::turbforcing::TurbForcing turb_forcing;
 
   // Diagnostics

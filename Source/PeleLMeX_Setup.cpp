@@ -4,6 +4,7 @@
 #include <AMReX_ParmParse.H>
 #include <AMReX_buildInfo.H>
 #include <PeleLMeX.H>
+#include <turbinflow.H>
 #include <PeleLMeX_DeriveFunc.H>
 #include <PeleLMeX_BPatch.H>
 #include <PelePhysics.H>
@@ -234,7 +235,7 @@ PeleLM::Setup()
   initProgressVariable();
 
   // Initialize turbulence injection
-  turb_inflow.init(Geom(0));
+  turb_inflow->init(Geom(0));
   if (m_do_turbulent_forcing) {
     turb_forcing.init(Geom(0).data());
   }
@@ -1107,7 +1108,7 @@ PeleLM::checkSetupParams()
   // add_turb() overload taking explicit coordinates, and sampling a
   // Xi-uniform file additionally needs a PelePhysics that inverts the
   // file's map.
-  if (m_mesh_mapping && turb_inflow.is_initialized()) {
+  if (m_mesh_mapping && turb_inflow->is_initialized()) {
 #ifndef PELEPHYSICS_TURBINFLOW_HAS_COORD_ADDTURB
     amrex::Abort(
       "geometry.mesh_mapping combined with turbinflow requires a "
@@ -1116,7 +1117,7 @@ PeleLM::checkSetupParams()
       "Update Submodules/PelePhysics, or drop geometry.mesh_mapping.");
 #endif
   }
-  if (turb_inflow.is_initialized() && (verbose != 0)) {
+  if (turb_inflow->is_initialized() && (verbose != 0)) {
     reportTurbInflowMaps();
   }
 
@@ -1130,7 +1131,7 @@ PeleLM::checkSetupParams()
                    << ")\n";
   }
 
-  if (turb_inflow.is_initialized() && (verbose != 0)) {
+  if (turb_inflow->is_initialized() && (verbose != 0)) {
     reportTurbInflowResolution();
   }
 }
@@ -1179,7 +1180,7 @@ PeleLM::reportTurbInflowMaps()
       MeshMapEvaluator fmap;
       amrex::Real xi_lo[2] = {0.0, 0.0};
       amrex::Real xi_hi[2] = {0.0, 0.0};
-      const int has = turb_inflow.file_map(dir, side, fmap, xi_lo, xi_hi);
+      const int has = turb_inflow->file_map(dir, side, fmap, xi_lo, xi_hi);
       if (has < 0) {
         continue;
       }
@@ -1220,7 +1221,7 @@ PeleLM::reportTurbInflowMaps()
         amrex::Real dmin[2];
         amrex::Real dmax[2];
         bool same_cells =
-          turb_inflow.file_transverse_dx_range(dir, side, dmin, dmax);
+          turb_inflow->file_transverse_dx_range(dir, side, dmin, dmax);
         // Same map and extent: the smallest physical cell is a monotone
         // function of the cell count, so equal minima mean equal counts.
         for (int t = 0; t < 2 && same_cells; ++t) {
@@ -1273,7 +1274,7 @@ PeleLM::reportTurbInflowResolution()
         continue;
       }
       amrex::Real file_dx[2] = {0.0, 0.0};
-      if (!turb_inflow.file_transverse_dx(dir, side, file_dx[0], file_dx[1])) {
+      if (!turb_inflow->file_transverse_dx(dir, side, file_dx[0], file_dx[1])) {
         continue;
       }
 #ifdef PELEPHYSICS_TURBINFLOW_SAMPLES_MESHMAP
@@ -1282,7 +1283,7 @@ PeleLM::reportTurbInflowResolution()
       // single file value.
       amrex::Real file_dmin[2] = {0.0, 0.0};
       amrex::Real file_dmax[2] = {0.0, 0.0};
-      turb_inflow.file_transverse_dx_range(dir, side, file_dmin, file_dmax);
+      turb_inflow->file_transverse_dx_range(dir, side, file_dmin, file_dmax);
 #else
       const amrex::Real* file_dmin = file_dx;
       const amrex::Real* file_dmax = file_dx;
