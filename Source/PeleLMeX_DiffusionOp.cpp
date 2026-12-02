@@ -1,7 +1,6 @@
 #include <PeleLMeX.H>
 #include <PeleLMeX_DiffusionOp.H>
 #include <AMReX_ParmParse.H>
-#include <AMReX_VisMF.H>
 #include <AMReX_GMRES_MLMG.H>
 #ifdef AMREX_USE_HYPRE
 #include <AMReX_HypreMLABecLap.H>
