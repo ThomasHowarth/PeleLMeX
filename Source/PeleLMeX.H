@@ -275,6 +275,10 @@ public:
     amrex::Vector<amrex::MultiFab> DT; // Diffusion term of T (soret flux)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
       soret_fluxes; // Soret flux correction
+    // Soret and Wbar fluxes through isothermal EBs (m_soretEB), lagged in
+    // the species solve; set by computeDifferentialDiffusionTerms
+    amrex::Vector<amrex::MultiFab> soret_ebfluxes;
+    amrex::Vector<amrex::MultiFab> wbar_ebfluxes;
   };
   /**
    * \brief Advance function data container for advection term
@@ -613,7 +617,9 @@ public:
    * \param a_fluxes outgoing fluxes container, the first NUM_SPECIES components
    * filled \param a_EBfluxes optional EB fluxes container \param a_wbarfluxes
    * optional Wbar fluxes container \param a_soretfluxes optional Soret fluxes
-   * container
+   * container \param a_auxfluxes auxiliary fluxes
+   * \param a_spEBfluxes, a_soretEBfluxes, a_wbarEBfluxes species, Soret and
+   * Wbar EB fluxes (NUM_SPECIES): required with m_soretEB, unused otherwise
    */
   void computeDifferentialDiffusionFluxes(
     const PeleLM::TimeStamp a_time,
@@ -625,7 +631,70 @@ public:
     const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
       a_soretfluxes,
     const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
-      a_auxfluxes);
+      a_auxfluxes,
+    const amrex::Vector<amrex::MultiFab*>& a_spEBfluxes = {},
+    const amrex::Vector<amrex::MultiFab*>& a_soretEBfluxes = {},
+    const amrex::Vector<amrex::MultiFab*>& a_wbarEBfluxes = {});
+
+#ifdef AMREX_USE_EB
+  //! Per-level NUM_SPECIES cell MultiFabs on the EB factory
+  amrex::Vector<amrex::MultiFab> makeSpeciesEBData(int a_nGrow = 0);
+
+  /**
+   * \brief Species data on isothermal EBs with Soret (m_soretEB), per cut
+   * cell: the Soret EB flux S_k = -theta_k (dT/dn) / T_EB, with dT/dn
+   * (normal into the body) from the Fourier EB flux, and the normal
+   * gradients g_k = dY_k/dn for which no species mass crosses the EB once
+   * the fluxes are corrected to sum to zero (wallSpeciesGradients with Wbar;
+   * without it g_k = S_k / beta_k)
+   * \param a_EBfluxT Fourier EB flux
+   * \param a_EBdiff EB coefficients, diff_cc layout with Soret (getEBDiff)
+   * \param a_Teb EB temperature
+   * \param a_soretEB, a_wbarEB Soret and (use_wbar) Wbar EB fluxes (out)
+   * \param a_grad normal gradients g_k (out)
+   */
+  void isothermalEBSpeciesData(
+    const PeleLM::TimeStamp a_time,
+    const amrex::Vector<amrex::MultiFab const*>& a_EBfluxT,
+    const amrex::Vector<amrex::MultiFab const*>& a_EBdiff,
+    const amrex::Vector<amrex::MultiFab const*>& a_Teb,
+    const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+    const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+    amrex::Vector<amrex::MultiFab>& a_grad);
+
+  /**
+   * \brief Subtract the divergence of species EB fluxes (normal into the
+   * body) from a_div, unredistributed and discretised as MLEBABecLap's
+   * inhomogeneous Neumann term: the Soret and Wbar EB terms of DT and Dwbar
+   * then cancel the Neumann term of the species solve cell by cell
+   */
+  void addEBNeumannDivergence(
+    const amrex::Vector<amrex::MultiFab*>& a_div,
+    const amrex::Vector<amrex::MultiFab*>& a_EBflux);
+
+  /**
+   * \brief Normal gradients g_k = (S_k + W_k) / beta_k on isothermal EBs that
+   * cancel the lagged Soret and Wbar EB fluxes in the species solve, and the
+   * new-time EB coefficients beta_k (out)
+   */
+  void laggedEBSpeciesGradients(
+    const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+    const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+    amrex::Vector<amrex::MultiFab>& a_grad,
+    amrex::Vector<amrex::MultiFab>& a_beta);
+
+  /**
+   * \brief Species EB fluxes on isothermal EBs with Soret: add the Soret
+   * (and Wbar) EB fluxes to the Fickian ones and correct them to sum to zero
+   * with the cut cell mass fractions, as adjustSpeciesFluxes does on faces
+   * \param a_spEB species EB fluxes, Fickian in, total out
+   */
+  void assembleSpeciesEBFluxes(
+    const amrex::Vector<amrex::MultiFab*>& a_spEB,
+    const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+    const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+    amrex::Vector<amrex::MultiFab const*> const& a_spec);
+#endif
 
   /**
    * \brief Species boundary data for the diffusion operators with Soret and
@@ -1726,11 +1795,14 @@ public:
     const int ncomp,
     const PeleLM::TimeStamp a_time);
 
+  // EB coefficients diff_cc(diffComp..diffComp+nComp-1) times the EB face
+  // fraction of bctype_eb, zero on wall_adiab faces and off cut cells
   void getEBDiff(
     const int a_lev,
     const TimeStamp a_time,
     amrex::MultiFab& a_EBDiff,
-    const int diffComp);
+    const int diffComp,
+    const int nComp = 1);
 
   // static_cast factory into ebfactory
   amrex::EBFArrayBoxFactory const& EBFactory(const int lev) const noexcept
@@ -2550,6 +2622,8 @@ public:
   amrex::Vector<amrex::Real> coveredState_h;
   amrex::Gpu::DeviceVector<amrex::Real> coveredState_d;
   int m_isothermalEB = 0;
+  // Soret with isothermal EBs: inhomogeneous Neumann species conditions
+  int m_soretEB = 0;
   int m_useEBinflow = 0;
 
   // EB redistribution

@@ -431,7 +431,24 @@ With :math:`A = \sum_m a_m/W_m`, :math:`B = \sum_m a_m`, :math:`P = \sum_m \math
     \Phi = \frac{P + (1-A)R/B}{Q + (1-A)U/B}, \qquad c = \frac{\Phi U - R}{B},
 
 which is evaluated independently on each isothermal wall face. Species with a zero face coefficient are given :math:`g_m = 0` and drop out of the sums.
-No such correction is currently applied at isothermal embedded boundaries.
+
+Isothermal embedded boundaries (``peleLM.isothermal_EB``) are treated in the same way, with inhomogeneous Neumann conditions for the species
+on the EB face of each cut cell. The Soret flux through the EB, :math:`\mathcal{F}^{S}_m = -\theta_m (\partial T/\partial n)/T_{EB}` with
+:math:`\theta_m` the Soret coefficient and :math:`n` the EB normal pointing into the body, uses the wall temperature gradient given by the
+Fourier EB flux of the isothermal condition, :math:`-\lambda\, \partial T/\partial n`. The species gradients :math:`g_m` follow from the
+same relations as on a domain wall when ``peleLM.use_wbar`` is on, with the face coefficients replaced by the EB coefficients (the molecular :math:`\rho D_m`, times the
+isothermal fraction of the EB face) and with the cut cell mass fractions and :math:`\overline{W}` at the wall, so that
+:math:`\overline{W}_g = \overline{W}_f` and :math:`a_m = Y_m \overline{W}`. The Fickian EB flux :math:`-\beta_m g_m` (from the AMReX EB Neumann
+condition), the Soret EB flux and, with ``peleLM.use_wbar``, the :math:`\overline{W}` EB flux are then corrected to sum to zero like the face
+fluxes, so no species mass crosses the EB. The Soret and :math:`\overline{W}` EB fluxes are lagged in the implicit species solve, as the face fluxes are,
+and enter its forcing through the same (not redistributed) cut cell discretisation as the EB Neumann term, so the two cancel cell by cell.
+Without :math:`\overline{W}` the gradients are simply :math:`g_m = \mathcal{F}^{S}_m/\beta_m`, which cancel each Soret flux but are not
+constrained to sum to zero. The EB temperature (``bcnormal_eb``) must be set on every isothermal EB face.
+The net species flux through the EB is zero, as with the zero-flux treatment used before, and the EB Neumann term only enters the cut
+cell through that flux: with the current AMReX EB stencils the species fields are the same to round-off, and what is new is the
+wall gradients and the separate Fickian, Soret and :math:`\overline{W}` EB fluxes.
+The composite hypre diffusion solve (``diffusion.use_mlhypre``) has no EB Neumann condition: with it, and with plasma, the zero-flux
+treatment is used instead.
 
 AMR extension
 ^^^^^^^^^^^^^

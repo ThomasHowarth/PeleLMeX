@@ -340,8 +340,12 @@ Transport coefficients and LES
    When using the Soret effect, boundary condition corrections are needed at isothermal boundaries.
    At isothermal domain boundaries, the species wall gradients are set so that the Soret flux, and the
    wbar flux when ``peleLM.use_wbar`` is on, cancel and no species mass crosses the wall (see
-   :ref:`ssec:soretIsothermal` for the formulation). No corrections are
-   applied at isothermal embedded boundaries (so use caution for isothermal EBs with Soret diffusion active).
+   :ref:`ssec:soretIsothermal` for the formulation). Isothermal embedded boundaries (``peleLM.isothermal_EB``)
+   get inhomogeneous Neumann conditions for the species on the EB, with the Soret (and wbar) fluxes through
+   the EB formed explicitly. The net species flux through the EB is zero, as with the zero-flux treatment
+   used before, and with the current AMReX EB stencils the species fields are the same to round-off; the
+   wall gradients and flux pieces are what is new. With the composite hypre diffusion solve or with
+   plasma the zero-flux treatment is used instead.
 
 
 .. _ssec:meshMappingParameters:

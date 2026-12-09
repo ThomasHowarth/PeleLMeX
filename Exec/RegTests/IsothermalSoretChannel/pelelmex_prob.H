@@ -16,11 +16,38 @@ struct MyProbParm : public ProbParmDefault
   amrex::Real Thigh = 700.0;
   amrex::Real Tlow = 300.0;
   amrex::Real phi = 1.0;
+  // EB pipe (EB builds, from the eb2 inputs): walls at y = pipe_center[0] +-
+  // pipe_radius (in 3D a cylinder along x centred at (y, z) = pipe_center),
+  // isothermal with T linear in y from Tlow (bottom) to Thigh (top), the
+  // initial temperature profile. pipe_radius <= 0: the domain walls.
+  amrex::Real pipe_radius = 0.0;
+  amrex::Real pipe_center[2] = {0.0, 0.0};
 
   int bathID{-1};
   int fuelID{-1};
   int oxidID{-1};
 };
+
+// Temperature linear in y between the walls: those of the EB pipe, or the
+// domain y boundaries
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+wall_temperature_profile(
+  const amrex::Real y,
+  amrex::GeometryData const& geomdata,
+  MyProbParm const& prob_parm)
+{
+  amrex::Real y_low = geomdata.ProbLo()[1];
+  amrex::Real Ly = geomdata.ProbHi()[1] - y_low;
+  if (prob_parm.pipe_radius > 0.0) {
+    y_low = prob_parm.pipe_center[0] - prob_parm.pipe_radius;
+    Ly = 2.0 * prob_parm.pipe_radius;
+  }
+  const amrex::Real f = amrex::Clamp((y - y_low) / Ly, 0.0, 1.0);
+  // Same operation order as the original channel profile
+  return f * (prob_parm.Thigh - prob_parm.Tlow) + prob_parm.Tlow;
+}
 
 AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
@@ -69,22 +96,16 @@ struct MyProblemSpecificFunctions : public DefaultProblemSpecificFunctions
     pele::physics::PMF::PmfData::DataContainer const* /*pmf_data*/)
   {
     const amrex::Real* prob_lo = geomdata.ProbLo();
-    const amrex::Real* prob_hi = geomdata.ProbHi();
     const amrex::Real* dx = geomdata.CellSize();
 
     const amrex::Real y = prob_lo[1] + (j + 0.5) * dx[1];
-    const amrex::Real y_low = prob_lo[1];
-    const amrex::Real Ly = prob_hi[1] - prob_lo[1];
 
     auto eos = pele::physics::PhysicsType::eos();
     amrex::Real massfrac[NUM_SPECIES] = {0.0};
 
     set_Y_from_Phi(prob_parm, massfrac);
 
-    const amrex::Real T_low = prob_parm.Tlow;
-    const amrex::Real T_high = prob_parm.Thigh;
-
-    state(i, j, k, TEMP) = (y - y_low) / (Ly) * (T_high - T_low) + T_low;
+    state(i, j, k, TEMP) = wall_temperature_profile(y, geomdata, prob_parm);
 
     state(i, j, k, VELX) = prob_parm.Vin;
     state(i, j, k, VELY) = 0.0;
@@ -123,6 +144,36 @@ struct MyProblemSpecificFunctions : public DefaultProblemSpecificFunctions
       s_ext[TEMP] = prob_parm.Thigh;
     }
   }
+
+#ifdef AMREX_USE_EB
+  // EB pipe walls: isothermal, T linear in y
+  AMREX_GPU_DEVICE
+  AMREX_FORCE_INLINE
+  static void bcnormal_eb(
+    const amrex::Real xEBface[AMREX_SPACEDIM],
+    const amrex::Real* /*xEBfaceNormal[AMREX_SPACEDIM]*/,
+    const amrex::CellData<const amrex::Real>& /*s_in*/,
+    amrex::Real s_ext[NVAR],
+    const amrex::Real /*time*/,
+    amrex::GeometryData const& geomdata,
+    MyProbParm const& prob_parm)
+  {
+    s_ext[TEMP] = wall_temperature_profile(xEBface[1], geomdata, prob_parm);
+  }
+
+  AMREX_GPU_DEVICE
+  AMREX_FORCE_INLINE
+  static void bctype_eb(
+    const amrex::Real /*xEBface*/[AMREX_SPACEDIM],
+    int& EBflagType,
+    amrex::Real& EBfaceFrac,
+    amrex::GeometryData const& /*geomdata*/,
+    MyProbParm const& /*prob_parm*/)
+  {
+    EBflagType = pelelmex::BCTypeEB::wall_isot;
+    EBfaceFrac = 1.0;
+  }
+#endif
 };
 
 using ProblemSpecificFunctions = MyProblemSpecificFunctions;

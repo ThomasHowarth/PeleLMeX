@@ -4,6 +4,8 @@ if(PELE_ENABLE_EB)
   add_subdirectory(EB_EnclosedVortex)
   add_subdirectory(EB_FlowPastCylinder)
   add_subdirectory(EB_ODEQty)
+  # EB pipe variants of the isothermal Soret channel
+  add_subdirectory(IsothermalSoretChannel)
   if(PELE_DIM EQUAL 3)
     add_subdirectory(EB_PipeFlow)
   endif()

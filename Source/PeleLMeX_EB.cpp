@@ -637,7 +637,8 @@ PeleLM::getEBDiff(
   const int a_lev,
   const TimeStamp a_time,
   amrex::MultiFab& a_EBDiff,
-  const int diffComp)
+  const int diffComp,
+  const int nComp)
 {
   // Get Geom / EB data
   ProbParm const* lprobparm = prob_parm_d;
@@ -663,10 +664,10 @@ PeleLM::getEBDiff(
     const auto& ebdiff = a_EBDiff.array(mfi);
     const auto& diff_cc = ldata_p->diff_cc.const_array(mfi, diffComp);
 
-    if (flagfab.getType(bx) == amrex::FabType::covered) { // Set to zero
-      AMREX_PARALLEL_FOR_3D(bx, i, j, k, { ebdiff(i, j, k) = 0.0; });
-    } else if (flagfab.getType(bx) == amrex::FabType::regular) { // Set to zero
-      AMREX_PARALLEL_FOR_3D(bx, i, j, k, { ebdiff(i, j, k) = 0.0; });
+    if (flagfab.getType(bx) != amrex::FabType::singlevalued) {
+      // Covered or regular: no EB
+      AMREX_PARALLEL_FOR_4D(
+        bx, nComp, i, j, k, n, { ebdiff(i, j, k, n) = 0.0; });
     } else {
       const PeleLMFillBCTypeEB<
         ProblemSpecificFunctions,
@@ -674,21 +675,23 @@ PeleLM::getEBDiff(
         EBTypfiller{lprobparm, ProblemSpecificFunctions{}};
       const auto& ebbc = bndryCentroid.const_array(mfi);
       amrex::ParallelFor(
-        bx, [flag, ebdiff, diff_cc, EBTypfiller, geomdata, lprobparm,
-             ebbc] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+        bx, [flag, ebdiff, diff_cc, EBTypfiller, geomdata, lprobparm, ebbc,
+             nComp] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
           // Regular/covered cells -> 0.0
           if (flag(i, j, k).isCovered() || flag(i, j, k).isRegular()) {
-            ebdiff(i, j, k) = 0.0;
+            for (int n = 0; n < nComp; ++n) {
+              ebdiff(i, j, k, n) = 0.0;
+            }
           } else { // cut-cells
             int ebflagtype = pelelmex::BCTypeEB::wall_adiab;
             amrex::Real ebfacefrac = 0.0;
             EBTypfiller(
               i, j, k, ebflagtype, ebfacefrac, ebbc, geomdata, *lprobparm);
-            // TODO: this only works for temperature at this point
-            if (ebflagtype == pelelmex::BCTypeEB::wall_adiab) {
-              ebdiff(i, j, k) = 0.0;
-            } else {
-              ebdiff(i, j, k) = ebfacefrac * diff_cc(i, j, k);
+            // The EB face fraction, zero on wall_adiab faces (only those)
+            const amrex::Real frac =
+              (ebflagtype == pelelmex::BCTypeEB::wall_adiab) ? 0.0 : ebfacefrac;
+            for (int n = 0; n < nComp; ++n) {
+              ebdiff(i, j, k, n) = frac * diff_cc(i, j, k, n);
             }
           }
         });

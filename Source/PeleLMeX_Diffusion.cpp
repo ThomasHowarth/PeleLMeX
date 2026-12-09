@@ -4,11 +4,13 @@
 #include <PeleLMeX_K.H>
 #include <PeleLMeX_DiffusionOp.H>
 #include <AMReX_PlotFileUtil.H>
+#include <limits>
 #include <memory>
 
 #ifdef AMREX_USE_EB
 #include <AMReX_EB_utils.H>
 #include <AMReX_EBFArrayBox.H>
+#include <AMReX_MLEBABecLap_K.H>
 #endif
 
 DiffusionOp*
@@ -100,6 +102,29 @@ PeleLM::computeDifferentialDiffusionTerms(
         grids[lev], dmap[lev], 1, nGrow, amrex::MFInfo(), Factory(lev));
     }
   }
+  // Isothermal EBs with Soret: the species EB fluxes, and the Soret and Wbar
+  // EB fluxes, kept in diffData for the species solve (temporaries at
+  // initialization)
+  amrex::Vector<amrex::MultiFab> spEBfluxes;
+  amrex::Vector<amrex::MultiFab> soretEB_init;
+  amrex::Vector<amrex::MultiFab> wbarEB_init;
+  amrex::Vector<amrex::MultiFab*> soretEBVec;
+  amrex::Vector<amrex::MultiFab*> wbarEBVec;
+  if (m_soretEB != 0) {
+    spEBfluxes = makeSpeciesEBData(nGrow);
+    auto& soretEB = (is_init == 0) ? diffData->soret_ebfluxes : soretEB_init;
+    auto& wbarEB = (is_init == 0) ? diffData->wbar_ebfluxes : wbarEB_init;
+    if (soretEB.empty()) {
+      soretEB = makeSpeciesEBData();
+    }
+    soretEBVec = GetVecOfPtrs(soretEB);
+    if (m_use_wbar != 0) {
+      if (wbarEB.empty()) {
+        wbarEB = makeSpeciesEBData();
+      }
+      wbarEBVec = GetVecOfPtrs(wbarEB);
+    }
+  }
 #endif
 
   //----------------------------------------------------------------
@@ -119,7 +144,8 @@ PeleLM::computeDifferentialDiffusionTerms(
   if (m_isothermalEB != 0) {
     computeDifferentialDiffusionFluxes(
       a_time, GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(EBfluxes), wbarFluxVec,
-      soretFluxVec, GetVecOfArrOfPtrs(fluxes_aux));
+      soretFluxVec, GetVecOfArrOfPtrs(fluxes_aux), GetVecOfPtrs(spEBfluxes),
+      soretEBVec, wbarEBVec);
   } else
 #endif
   {
@@ -167,8 +193,8 @@ PeleLM::computeDifferentialDiffusionTerms(
   auto bcRecSpec_d = convertToDeviceVector(bcRecSpec);
   fluxDivergenceRD(
     GetVecOfConstPtrs(getSpeciesVect(a_time)), 0, diffTermVec, 0,
-    GetVecOfArrOfPtrs(fluxes), 0, {}, 0, NUM_SPECIES, intensiveFluxes,
-    bcRecSpec_d.dataPtr(), -1.0, m_dt);
+    GetVecOfArrOfPtrs(fluxes), 0, GetVecOfPtrs(spEBfluxes), 0, NUM_SPECIES,
+    intensiveFluxes, bcRecSpec_d.dataPtr(), -1.0, m_dt);
 
   if (m_nAux > 0) {
     auto bcRecAux = fetchBCRecAuxArray(0, m_nAux);
@@ -214,6 +240,9 @@ PeleLM::computeDifferentialDiffusionTerms(
       GetVecOfPtrs(diffData->Dwbar), 0,
       GetVecOfArrOfPtrs(diffData->wbar_fluxes), 0, {}, 0, NUM_SPECIES,
       intensiveFluxes, bcRecSpec_d.dataPtr(), -1.0, m_dt);
+    if (m_soretEB != 0) {
+      addEBNeumannDivergence(GetVecOfPtrs(diffData->Dwbar), wbarEBVec);
+    }
 #else
     fluxDivergence(
       GetVecOfPtrs(diffData->Dwbar), 0,
@@ -229,6 +258,9 @@ PeleLM::computeDifferentialDiffusionTerms(
       GetVecOfConstPtrs(getSpeciesVect(a_time)), 0, GetVecOfPtrs(diffData->DT),
       0, GetVecOfArrOfPtrs(diffData->soret_fluxes), 0, {}, 0, NUM_SPECIES,
       intensiveFluxes, bcRecSpec_d.dataPtr(), -1.0, m_dt);
+    if (m_soretEB != 0) {
+      addEBNeumannDivergence(GetVecOfPtrs(diffData->DT), soretEBVec);
+    }
 #else
     fluxDivergence(
       GetVecOfPtrs(diffData->DT), 0, GetVecOfArrOfPtrs(diffData->soret_fluxes),
@@ -594,6 +626,261 @@ PeleLM::isothermalSpeciesBoundary(
   return spec_boundary;
 }
 
+#ifdef AMREX_USE_EB
+amrex::Vector<amrex::MultiFab>
+PeleLM::makeSpeciesEBData(const int a_nGrow)
+{
+  amrex::Vector<amrex::MultiFab> mf;
+  mf.reserve(finest_level + 1);
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    mf.emplace_back(
+      grids[lev], dmap[lev], NUM_SPECIES, a_nGrow, amrex::MFInfo(),
+      Factory(lev));
+  }
+  return mf;
+}
+
+void
+PeleLM::isothermalEBSpeciesData(
+  const TimeStamp a_time,
+  const amrex::Vector<amrex::MultiFab const*>& a_EBfluxT,
+  const amrex::Vector<amrex::MultiFab const*>& a_EBdiff,
+  const amrex::Vector<amrex::MultiFab const*>& a_Teb,
+  const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+  const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+  amrex::Vector<amrex::MultiFab>& a_grad)
+{
+  BL_PROFILE("PeleLMeX::isothermalEBSpeciesData()");
+  const bool use_wbar = m_use_wbar != 0;
+  auto const* leosparm = eos_parms.device_parm();
+  // a_EBdiff: rho D_k, lambda, mu, theta_k (diff_cc layout with Soret)
+  constexpr int lamComp = NUM_SPECIES;
+  constexpr int thetaComp = NUM_SPECIES + 2;
+
+  a_grad = makeSpeciesEBData();
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    // The Soret EB flux divides by the wall temperature: bcnormal_eb must set
+    // TEMP wherever bctype_eb gives wall_isot
+    auto const& ebd_ma = a_EBdiff[lev]->const_arrays();
+    auto const& Tw_ma = a_Teb[lev]->const_arrays();
+    const amrex::Real Twmin = amrex::ParReduce(
+      amrex::TypeList<amrex::ReduceOpMin>{}, amrex::TypeList<amrex::Real>{},
+      *a_Teb[lev], amrex::IntVect(0),
+      [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
+        -> amrex::GpuTuple<amrex::Real> {
+        return ebd_ma[box_no](i, j, k, lamComp) > 0.0
+                 ? Tw_ma[box_no](i, j, k)
+                 : std::numeric_limits<amrex::Real>::max();
+      });
+    amrex::Real Twmin_all = Twmin;
+    amrex::ParallelDescriptor::ReduceRealMin(Twmin_all);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+      Twmin_all > 0.0,
+      "Isothermal EB with Soret: the EB temperature must be positive on "
+      "isothermal EB faces (set TEMP in bcnormal_eb)");
+    auto* ldata_p = getLevelDataPtr(lev, a_time);
+    auto const& flags = EBFactory(lev).getMultiEBCellFlagFab();
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (amrex::MFIter mfi(a_grad[lev], amrex::TilingIfNotGPU()); mfi.isValid();
+         ++mfi) {
+      const amrex::Box& bx = mfi.tilebox();
+      auto const& g_ar = a_grad[lev].array(mfi);
+      auto const& soret_ar = a_soretEB[lev]->array(mfi);
+      auto const& wbar_ar =
+        use_wbar ? a_wbarEB[lev]->array(mfi) : amrex::Array4<amrex::Real>{};
+      auto const& flag = flags.const_array(mfi);
+      auto const& ebd = a_EBdiff[lev]->const_array(mfi);
+      auto const& fT = a_EBfluxT[lev]->const_array(mfi);
+      auto const& Tw = a_Teb[lev]->const_array(mfi);
+      auto const& rhoY = ldata_p->state.const_array(mfi, FIRSTSPEC);
+      amrex::ParallelFor(
+        bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+          if (!flag(i, j, k).isSingleValued()) {
+            for (int n = 0; n < NUM_SPECIES; ++n) {
+              g_ar(i, j, k, n) = 0.0;
+              soret_ar(i, j, k, n) = 0.0;
+              if (use_wbar) {
+                wbar_ar(i, j, k, n) = 0.0;
+              }
+            }
+            return;
+          }
+          // Soret EB flux from the wall temperature gradient (normal into
+          // the body): the Fourier EB flux is -lambda_EB dT/dn
+          amrex::Real S[NUM_SPECIES] = {0.0};
+          const amrex::Real lam = ebd(i, j, k, lamComp);
+          if (lam > 0.0) {
+            const amrex::Real dTdn = -fT(i, j, k) / lam;
+            for (int n = 0; n < NUM_SPECIES; ++n) {
+              S[n] = -ebd(i, j, k, thetaComp + n) * dTdn / Tw(i, j, k);
+            }
+          }
+          auto beta = [&](int n) { return ebd(i, j, k, n); };
+          if (use_wbar) {
+            // The Wbar EB flux of the gradients themselves couples the
+            // species. At the wall Y and Wbar are the cut cell's, so
+            // afac = Wbar.
+            amrex::Real Y[NUM_SPECIES] = {0.0};
+            amrex::Real sumY = 0.0;
+            for (int n = 0; n < NUM_SPECIES; ++n) {
+              Y[n] = rhoY(i, j, k, n);
+              sumY += Y[n];
+            }
+            amrex::Real wbar = 0.0;
+            if (sumY > 0.0) {
+              for (int n = 0; n < NUM_SPECIES; ++n) {
+                Y[n] /= sumY;
+              }
+              auto eos = pele::physics::PhysicsType::eos(leosparm);
+              eos.Y2WBAR(Y, wbar);
+              wbar *= 0.001; // CGS -> MKS
+            }
+            amrex::Real g[NUM_SPECIES] = {0.0};
+            const amrex::Real c = wallSpeciesGradients(
+              beta, beta, [&](int n) { return S[n]; }, Y, Y, wbar, g, leosparm);
+            for (int n = 0; n < NUM_SPECIES; ++n) {
+              g_ar(i, j, k, n) = g[n];
+              wbar_ar(i, j, k, n) = beta(n) * Y[n] * wbar * c;
+            }
+          } else {
+            for (int n = 0; n < NUM_SPECIES; ++n) {
+              g_ar(i, j, k, n) = (beta(n) > 0.0) ? S[n] / beta(n) : 0.0;
+            }
+          }
+          for (int n = 0; n < NUM_SPECIES; ++n) {
+            soret_ar(i, j, k, n) = S[n];
+          }
+        });
+    }
+  }
+}
+
+void
+PeleLM::addEBNeumannDivergence(
+  const amrex::Vector<amrex::MultiFab*>& a_div,
+  const amrex::Vector<amrex::MultiFab*>& a_EBflux)
+{
+  BL_PROFILE("PeleLMeX::addEBNeumannDivergence()");
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    const auto dxinv = geom[lev].InvCellSizeArray();
+    auto const& ebfact = EBFactory(lev);
+    auto const& flags = ebfact.getMultiEBCellFlagFab();
+    auto const& vfrac = ebfact.getVolFrac();
+    auto const& area = ebfact.getAreaFrac();
+    auto const& barea = ebfact.getBndryArea();
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (amrex::MFIter mfi(*a_div[lev], amrex::TilingIfNotGPU()); mfi.isValid();
+         ++mfi) {
+      const amrex::Box& bx = mfi.tilebox();
+      if (flags[mfi].getType(bx) != amrex::FabType::singlevalued) {
+        continue;
+      }
+      auto const& div = a_div[lev]->array(mfi);
+      auto const& flux = a_EBflux[lev]->const_array(mfi);
+      auto const& flag = flags.const_array(mfi);
+      auto const& vf = vfrac.const_array(mfi);
+      AMREX_D_TERM(
+        auto const& apx = area[0]->const_array(mfi);
+        , auto const& apy = area[1]->const_array(mfi);
+        , auto const& apz = area[2]->const_array(mfi););
+      auto const& ba = barea.const_array(mfi);
+      amrex::ParallelFor(
+        bx, NUM_SPECIES,
+        [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
+          amrex::mlebabeclap_eb_neumann_rhs(
+            i, j, k, n, div, flux, flag, vf, AMREX_D_DECL(apx, apy, apz), ba,
+            dxinv, -1.0);
+        });
+    }
+  }
+}
+
+void
+PeleLM::laggedEBSpeciesGradients(
+  const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+  const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+  amrex::Vector<amrex::MultiFab>& a_grad,
+  amrex::Vector<amrex::MultiFab>& a_beta)
+{
+  BL_PROFILE("PeleLMeX::laggedEBSpeciesGradients()");
+  const bool use_wbar = m_use_wbar != 0;
+  a_grad = makeSpeciesEBData();
+  a_beta = makeSpeciesEBData();
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    // Zero off the isothermal cut cells, where g_k = 0 then
+    getEBDiff(lev, AmrNewTime, a_beta[lev], 0, NUM_SPECIES);
+    auto const& g_ma = a_grad[lev].arrays();
+    auto const& b_ma = a_beta[lev].const_arrays();
+    auto const& soret_ma = a_soretEB[lev]->const_arrays();
+    auto const& wbar_ma = use_wbar ? a_wbarEB[lev]->const_arrays() : soret_ma;
+    amrex::ParallelFor(
+      a_grad[lev], amrex::IntVect(0), NUM_SPECIES,
+      [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        amrex::Real f = soret_ma[box_no](i, j, k, n);
+        if (use_wbar) {
+          f += wbar_ma[box_no](i, j, k, n);
+        }
+        const amrex::Real b = b_ma[box_no](i, j, k, n);
+        g_ma[box_no](i, j, k, n) = (b > 0.0) ? f / b : 0.0;
+      });
+  }
+  amrex::Gpu::streamSynchronize();
+}
+
+void
+PeleLM::assembleSpeciesEBFluxes(
+  const amrex::Vector<amrex::MultiFab*>& a_spEB,
+  const amrex::Vector<amrex::MultiFab*>& a_soretEB,
+  const amrex::Vector<amrex::MultiFab*>& a_wbarEB,
+  amrex::Vector<amrex::MultiFab const*> const& a_spec)
+{
+  BL_PROFILE("PeleLMeX::assembleSpeciesEBFluxes()");
+  const bool use_wbar = m_use_wbar != 0;
+  // Manifold: the "species" do not sum to one (see adjustSpeciesFluxes)
+  const bool do_correct =
+    pele::physics::PhysicsType::eos_type::identifier() != "Manifold";
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    auto const& flags = EBFactory(lev).getMultiEBCellFlagFab();
+    auto const& sp_ma = a_spEB[lev]->arrays();
+    auto const& soret_ma = a_soretEB[lev]->const_arrays();
+    auto const& wbar_ma = use_wbar ? a_wbarEB[lev]->const_arrays() : soret_ma;
+    auto const& rhoY_ma = a_spec[lev]->const_arrays();
+    auto const& flag_ma = flags.const_arrays();
+    amrex::ParallelFor(
+      *a_spEB[lev],
+      [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        auto const& sp = sp_ma[box_no];
+        if (!flag_ma[box_no](i, j, k).isSingleValued()) {
+          for (int n = 0; n < NUM_SPECIES; ++n) {
+            sp(i, j, k, n) = 0.0;
+          }
+          return;
+        }
+        amrex::Real sumF = 0.0;
+        amrex::Real sumRhoY = 0.0;
+        for (int n = 0; n < NUM_SPECIES; ++n) {
+          sp(i, j, k, n) += soret_ma[box_no](i, j, k, n);
+          if (use_wbar) {
+            sp(i, j, k, n) += wbar_ma[box_no](i, j, k, n);
+          }
+          sumF += sp(i, j, k, n);
+          sumRhoY += rhoY_ma[box_no](i, j, k, n);
+        }
+        if (do_correct && sumRhoY > 0.0) {
+          for (int n = 0; n < NUM_SPECIES; ++n) {
+            sp(i, j, k, n) -= rhoY_ma[box_no](i, j, k, n) / sumRhoY * sumF;
+          }
+        }
+      });
+  }
+  amrex::Gpu::streamSynchronize();
+}
+#endif
+
 void
 PeleLM::computeDifferentialDiffusionFluxes(
   const TimeStamp a_time,
@@ -610,9 +897,15 @@ PeleLM::computeDifferentialDiffusionFluxes(
   const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
     a_soretfluxes,
   const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
-    a_auxfluxes)
+    a_auxfluxes,
+  const amrex::Vector<amrex::MultiFab*>& a_spEBfluxes,
+  const amrex::Vector<amrex::MultiFab*>& a_soretEBfluxes,
+  const amrex::Vector<amrex::MultiFab*>& a_wbarEBfluxes)
 {
   BL_PROFILE("PeleLMeX::computeDifferentialDiffusionFluxes()");
+#if !defined(AMREX_USE_EB) || defined(PELE_USE_PLASMA)
+  amrex::ignore_unused(a_spEBfluxes, a_soretEBfluxes, a_wbarEBfluxes);
+#endif
 
   //----------------------------------------------------------------
 
@@ -647,11 +940,55 @@ PeleLM::computeDifferentialDiffusionFluxes(
   amrex::Vector<amrex::MultiFab> spec_boundary =
     isothermalSpeciesBoundary(a_time, soretfluxes, {});
 
+  constexpr int do_avgDown = 0;
+
+  //----------------------------------------------------------------
+  // Enthalpy fluxes, Fourier part first: on isothermal EBs it gives the
+  // wall temperature gradient of the Soret EB flux
+  // Get the temperature BCRec
+  auto bcRecTemp = fetchBCRecArray(TEMP, 1);
+
+  // Fourier: - \lambda \nabla T
+#ifdef AMREX_USE_EB
+  // EB coefficients: lambda, and with Soret also rho D_k, mu and theta_k for
+  // the species (diff_cc layout); and the EB temperature
+  amrex::Vector<amrex::MultiFab> EBdiff;
+  amrex::Vector<amrex::MultiFab> EBlambda;
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> EBtemp;
+  if (m_isothermalEB != 0) {
+    AMREX_ASSERT(!a_EBfluxes.empty());
+    const int diffComp = (m_soretEB != 0) ? 0 : NUM_SPECIES;
+    const int nEBdiff = (m_soretEB != 0) ? 2 * NUM_SPECIES + 2 : 1;
+    EBdiff.reserve(finest_level + 1);
+    EBlambda.reserve(finest_level + 1);
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      EBdiff.emplace_back(
+        grids[lev], dmap[lev], nEBdiff, 0, amrex::MFInfo(), EBFactory(lev));
+      getEBDiff(lev, a_time, EBdiff[lev], diffComp, nEBdiff);
+      EBlambda.emplace_back(
+        EBdiff[lev], amrex::make_alias, NUM_SPECIES - diffComp, 1);
+    }
+    EBtemp = getEBState(TEMP, 1, a_time);
+    getDiffusionOp()->computeDiffFluxes(
+      a_fluxes, NUM_SPECIES, a_EBfluxes, 0,
+      GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES,
+      GetVecOfConstPtrs(EBtemp), GetVecOfConstPtrs(EBlambda), bcRecTemp, 1,
+      do_avgDown, {});
+  } else
+#endif
+  {
+    getDiffusionOp()->computeDiffFluxes(
+      a_fluxes, NUM_SPECIES, GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES, bcRecTemp, 1,
+      do_avgDown, {});
+  }
+
+  //----------------------------------------------------------------
   // Species fluxes
   // Get the species BCRec
   auto bcRecSpec = fetchBCRecArray(FIRSTSPEC, NUM_SPECIES);
   auto bcRecAux = fetchBCRecAuxArray(0, m_nAux);
-  constexpr int do_avgDown = 0;
 
 #ifdef PELE_USE_PLASMA
   // Get the species diffusion fluxes from the DiffusionOp
@@ -673,14 +1010,48 @@ PeleLM::computeDifferentialDiffusionFluxes(
       bcRecIons, 1, do_avgDown, {});
   }
 #else
-  // Get the species diffusion fluxes from the DiffusionOp
-  // Don't average down just yet
-  getMCDiffusionOp(NUM_SPECIES)
-    ->computeDiffFluxes(
-      a_fluxes, 0, GetVecOfConstPtrs(getSpeciesVect(a_time)), 0,
-      GetVecOfConstPtrs(getDensityVect(a_time)),
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, bcRecSpec, NUM_SPECIES,
-      do_avgDown, GetVecOfConstPtrs(spec_boundary));
+#ifdef AMREX_USE_EB
+  if (m_soretEB != 0) {
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+      !a_spEBfluxes.empty() && !a_soretEBfluxes.empty() &&
+        (m_use_wbar == 0 || !a_wbarEBfluxes.empty()),
+      "computeDifferentialDiffusionFluxes: isothermal EBs with Soret need "
+      "the species, Soret and Wbar EB flux containers");
+    // Normal gradients and the Soret and Wbar EB fluxes, from the Fourier
+    // EB flux
+    amrex::Vector<amrex::MultiFab> ebGrad;
+    isothermalEBSpeciesData(
+      a_time,
+      amrex::Vector<amrex::MultiFab const*>(
+        a_EBfluxes.begin(), a_EBfluxes.end()),
+      GetVecOfConstPtrs(EBdiff), GetVecOfConstPtrs(EBtemp), a_soretEBfluxes,
+      a_wbarEBfluxes, ebGrad);
+    amrex::Vector<amrex::MultiFab> ebBeta;
+    ebBeta.reserve(finest_level + 1);
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      ebBeta.emplace_back(EBdiff[lev], amrex::make_alias, 0, NUM_SPECIES);
+    }
+    // Species diffusion fluxes with the EB normal gradients (inhomogeneous
+    // Neumann); the Fickian EB fluxes go to a_spEBfluxes
+    getMCDiffusionOp(NUM_SPECIES)
+      ->computeDiffFluxes(
+        a_fluxes, 0, a_spEBfluxes, 0, GetVecOfConstPtrs(getSpeciesVect(a_time)),
+        0, GetVecOfConstPtrs(getDensityVect(a_time)),
+        GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0,
+        GetVecOfConstPtrs(ebGrad), GetVecOfConstPtrs(ebBeta), bcRecSpec,
+        NUM_SPECIES, do_avgDown, GetVecOfConstPtrs(spec_boundary), true);
+  } else
+#endif
+  {
+    // Get the species diffusion fluxes from the DiffusionOp
+    // Don't average down just yet
+    getMCDiffusionOp(NUM_SPECIES)
+      ->computeDiffFluxes(
+        a_fluxes, 0, GetVecOfConstPtrs(getSpeciesVect(a_time)), 0,
+        GetVecOfConstPtrs(getDensityVect(a_time)),
+        GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, bcRecSpec,
+        NUM_SPECIES, do_avgDown, GetVecOfConstPtrs(spec_boundary));
+  }
 #endif
 
   if (m_nAux > 0) {
@@ -712,40 +1083,15 @@ PeleLM::computeDifferentialDiffusionFluxes(
   // Adjust species diffusion fluxes to ensure their sum is zero
   adjustSpeciesFluxes<pele::physics::PhysicsType::eos_type>(
     a_fluxes, GetVecOfConstPtrs(getSpeciesVect(a_time)));
-  //----------------------------------------------------------------
-
-  //----------------------------------------------------------------
-  // Enthalpy fluxes
-  // Get the temperature BCRec
-  auto bcRecTemp = fetchBCRecArray(TEMP, 1);
-
-  // Fourier: - \lambda \nabla T
-#ifdef AMREX_USE_EB
-  if (m_isothermalEB != 0) {
-    AMREX_ASSERT(!a_EBfluxes.empty());
-    // Set up EB dirichlet value and diffusivity
-    amrex::Vector<amrex::MultiFab> EBdiff;
-    EBdiff.reserve(finest_level + 1);
-
-    for (int lev = 0; lev <= finest_level; ++lev) {
-      EBdiff.emplace_back(
-        grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
-      getEBDiff(lev, a_time, EBdiff[lev], NUM_SPECIES);
-    }
-    getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, a_EBfluxes, 0,
-      GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES,
-      GetVecOfConstPtrs(getEBState(TEMP, 1, a_time)), GetVecOfConstPtrs(EBdiff),
-      bcRecTemp, 1, do_avgDown, {});
-  } else
-#endif
-  {
-    getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES, bcRecTemp, 1,
-      do_avgDown, {});
+#if defined(AMREX_USE_EB) && !defined(PELE_USE_PLASMA)
+  // Same for the species EB fluxes, with the Soret and Wbar EB fluxes
+  if (m_soretEB != 0) {
+    assembleSpeciesEBFluxes(
+      a_spEBfluxes, a_soretEBfluxes, a_wbarEBfluxes,
+      GetVecOfConstPtrs(getSpeciesVect(a_time)));
   }
+#endif
+  //----------------------------------------------------------------
 
   // Differential diffusion term: \sum_k ( h_k * \Flux_k )
   computeSpeciesEnthalpyFlux(a_fluxes, GetVecOfConstPtrs(getTempVect(a_time)));
@@ -1341,16 +1687,38 @@ PeleLM::differentialDiffusionUpdate(
   // -> return the uncorrected fluxes^{np1,kp1}
   // -> and the partially updated species (not including wbar or flux
   // correction)
-  getMCDiffusionOp(NUM_SPECIES)
-    ->diffuse_scalar(
-      GetVecOfPtrs(getSpeciesVect(AmrNewTime)), 0,
-      GetVecOfConstPtrs(advData->Forcing), 0, GetVecOfArrOfPtrs(fluxes), 0,
-      GetVecOfConstPtrs(
-        getDensityVect(AmrNewTime)), // this is the acoeff of LinOp
-      GetVecOfConstPtrs(
-        getDensityVect(AmrNewTime)), // this triggers proper scaling by density
-      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, bcRecSpec,
-      NUM_SPECIES, 0, m_dt, GetVecOfConstPtrs(spec_boundary), "Species");
+#ifdef AMREX_USE_EB
+  // Isothermal EBs with Soret: the EB normal gradients cancel the lagged
+  // Soret and Wbar EB fluxes
+  if (m_soretEB != 0) {
+    amrex::Vector<amrex::MultiFab> ebGrad;
+    amrex::Vector<amrex::MultiFab> ebBeta;
+    laggedEBSpeciesGradients(
+      GetVecOfPtrs(diffData->soret_ebfluxes),
+      GetVecOfPtrs(diffData->wbar_ebfluxes), ebGrad, ebBeta);
+    getMCDiffusionOp(NUM_SPECIES)
+      ->diffuse_scalar(
+        GetVecOfPtrs(getSpeciesVect(AmrNewTime)), 0, GetVecOfConstPtrs(ebGrad),
+        0, GetVecOfConstPtrs(advData->Forcing), 0, GetVecOfArrOfPtrs(fluxes), 0,
+        GetVecOfConstPtrs(getDensityVect(AmrNewTime)),
+        GetVecOfConstPtrs(getDensityVect(AmrNewTime)),
+        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0,
+        GetVecOfConstPtrs(ebBeta), 0, bcRecSpec, NUM_SPECIES, 0, m_dt,
+        GetVecOfConstPtrs(spec_boundary), "Species", true);
+  } else
+#endif
+  {
+    getMCDiffusionOp(NUM_SPECIES)
+      ->diffuse_scalar(
+        GetVecOfPtrs(getSpeciesVect(AmrNewTime)), 0,
+        GetVecOfConstPtrs(advData->Forcing), 0, GetVecOfArrOfPtrs(fluxes), 0,
+        GetVecOfConstPtrs(
+          getDensityVect(AmrNewTime)), // this is the acoeff of LinOp
+        GetVecOfConstPtrs(getDensityVect(AmrNewTime)), // this triggers proper
+                                                       // scaling by density
+        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, bcRecSpec,
+        NUM_SPECIES, 0, m_dt, GetVecOfConstPtrs(spec_boundary), "Species");
+  }
 #endif
   if (m_nAux > 0) {
     // Solve for \widetilde{c^{np1,kp1}}
@@ -1425,7 +1793,9 @@ PeleLM::differentialDiffusionUpdate(
   // Average down fluxes^{np1,kp1}
   getDiffusionOp()->avgDownFluxes(GetVecOfArrOfPtrs(fluxes), 0, NUM_SPECIES);
 
-  // Compute diffusion term D^{np1,kp1} (or Dhat)
+  // Compute diffusion term D^{np1,kp1} (or Dhat). On isothermal EBs with
+  // Soret the species EB flux, -beta g plus the lagged Soret and Wbar EB
+  // fluxes, is zero by construction of g.
   fluxDivergence(
     GetVecOfPtrs(diffData->Dhat), 0, GetVecOfArrOfPtrs(fluxes), 0, NUM_SPECIES,
     1, -1.0);

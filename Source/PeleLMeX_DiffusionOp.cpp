@@ -94,6 +94,39 @@ setBottomSolver(
     mlmg.setBottomTolerance(bottom_rtol);
   }
 }
+
+#ifdef AMREX_USE_EB
+// EB Neumann data for a_ncomp components: dphi/dn from a_dComp and b_EB
+// from a_bComp, or one b_EB for all of them when a_beta has one component
+bool
+validEBNeumannData(
+  const amrex::MultiFab& a_dphidn,
+  const int a_dComp,
+  const amrex::MultiFab& a_beta,
+  const int a_bComp,
+  const int a_ncomp)
+{
+  return a_dphidn.nComp() >= a_dComp + a_ncomp &&
+         (a_beta.nComp() == 1 || a_beta.nComp() >= a_bComp + a_ncomp);
+}
+
+void
+setEBNeumannData(
+  amrex::MLEBABecLap& a_op,
+  const int a_lev,
+  const amrex::MultiFab& a_dphidn,
+  const int a_dComp,
+  const amrex::MultiFab& a_beta,
+  const int a_bComp,
+  const int a_ncomp)
+{
+  const bool one_b = (a_beta.nComp() == 1);
+  a_op.setEBNeumann(
+    a_lev, amrex::MultiFab(a_dphidn, amrex::make_alias, a_dComp, a_ncomp),
+    amrex::MultiFab(
+      a_beta, amrex::make_alias, one_b ? 0 : a_bComp, one_b ? 1 : a_ncomp));
+}
+#endif
 } // namespace
 
 //---------------------------------------------------------------------------------------
@@ -111,73 +144,10 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   // NOLINTNEXTLINE(cppcoreguidelines-prefer-member-initializer)
   m_ncomp_solve = useMatrixSolver() ? 1 : m_ncomp;
 
-  // Solve LPInfo
-  amrex::LPInfo info_solve;
-  info_solve.setAgglomeration(true);
-  info_solve.setConsolidation(true);
-  info_solve.setMaxCoarseningLevel(m_mg_max_coarsening_level);
-
-  // Apply LPInfo (no coarsening)
-  amrex::LPInfo info_apply;
-  info_apply.setMaxCoarseningLevel(0);
-
-#ifdef AMREX_USE_EB
-  // Get vector of EB Factory
-  amrex::Vector<amrex::EBFArrayBoxFactory const*> ebfactVec;
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
-    ebfactVec.push_back(&(m_pelelm->EBFactory(lev)));
-  }
-#endif
-
-  // Scalar apply op.
-#ifdef AMREX_USE_EB
-  m_scal_apply_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
-#else
-  const amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*>&
-    empty_factory = {};
-  m_scal_apply_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
-#endif
-  m_scal_apply_op->setMaxOrder(m_mg_maxorder);
-
-  // Scalar solve op.
-#ifdef AMREX_USE_EB
-  m_scal_solve_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    ebfactVec, m_ncomp_solve);
-#else
-  m_scal_solve_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    empty_factory, m_ncomp_solve);
-#endif
-  m_scal_solve_op->setMaxOrder(m_mg_maxorder);
-
+  m_scal_apply_op = makeScalarOp(false, m_ncomp);
+  m_scal_solve_op = makeScalarOp(true, m_ncomp_solve);
   // Gradient op. : scalar/coefficient already preset
-#ifdef AMREX_USE_EB
-  m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
-#else
-  m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
-#endif
-  m_gradient_op->setMaxOrder(m_mg_maxorder);
+  m_gradient_op = makeScalarOp(false, m_ncomp);
   m_gradient_op->setScalars(0.0, 1.0);
   for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
     m_gradient_op->setBCoeffs(lev, -1.0);
@@ -204,6 +174,9 @@ DiffusionOp::diffuse_scalar(
   const std::string& a_label)
 {
   BL_PROFILE("DiffusionOp::diffuse_scalar()");
+#ifdef AMREX_USE_EB
+  useEBData(true, EBData::none);
+#endif
 
   //----------------------------------------------------------------
   // What are we dealing with ?
@@ -631,7 +604,7 @@ DiffusionOp::diffuse_scalar(
   amrex::Vector<amrex::MultiFab*> const& a_phi,
   const int phi_comp,
   amrex::Vector<amrex::MultiFab const*> const& a_phiEB,
-  const int /*phiEB_comp*/,
+  const int phiEB_comp,
   amrex::Vector<amrex::MultiFab const*> const& a_rhs,
   const int rhs_comp,
   amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> const& a_flux,
@@ -641,13 +614,14 @@ DiffusionOp::diffuse_scalar(
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
   const int bcoeff_comp,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeffEB,
-  const int /*bcoeffEB_comp*/,
+  const int bcoeffEB_comp,
   amrex::Vector<amrex::BCRec> a_bcrec,
   const int ncomp,
   const int isPoissonSolve,
   const amrex::Real a_dt,
   amrex::Vector<amrex::MultiFab const*> const& a_boundary,
-  const std::string& a_label)
+  const std::string& a_label,
+  const bool a_EBneumann)
 {
   BL_PROFILE("DiffusionOp::diffuse_scalar()");
 
@@ -671,6 +645,13 @@ DiffusionOp::diffuse_scalar(
     AMREX_ASSERT(a_bcoeff[0]->nComp() >= bcoeff_comp + ncomp);
     AMREX_ASSERT(a_bcrec.size() >= ncomp);
   }
+
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    !a_EBneumann ||
+      validEBNeumannData(
+        *a_phiEB[0], phiEB_comp, *a_bcoeffEB[0], bcoeffEB_comp, ncomp),
+    "DiffusionOp: the EB Neumann data needs ncomp components");
+  useEBData(true, a_EBneumann ? EBData::neumann : EBData::dirichlet);
 
   const int finest_level = m_pelelm->finestLevel();
 
@@ -783,7 +764,13 @@ DiffusionOp::diffuse_scalar(
         boundary.emplace_back(phi[lev], amrex::make_alias, comp, m_ncomp_solve);
       }
       m_scal_solve_op->setLevelBC(lev, &boundary[lev]);
-      m_scal_solve_op->setEBDirichlet(lev, *a_phiEB[lev], *a_bcoeffEB[lev]);
+      if (a_EBneumann) {
+        setEBNeumannData(
+          *m_scal_solve_op, lev, *a_phiEB[lev], phiEB_comp + comp,
+          *a_bcoeffEB[lev], bcoeffEB_comp + comp, m_ncomp_solve);
+      } else {
+        m_scal_solve_op->setEBDirichlet(lev, *a_phiEB[lev], *a_bcoeffEB[lev]);
+      }
     }
 
     // Setup linear solver
@@ -871,6 +858,10 @@ DiffusionOp::diffuse_scalar(
     if (use_composite) {
       // Composite (all AMR levels) solve with hypre, one component at a time,
       // with the Dirichlet condition on the EB
+      AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        !a_EBneumann,
+        "The composite hypre diffusion solve (use_mlhypre) has no EB Neumann "
+        "condition: not available with Soret and an isothermal EB");
       amrex::Vector<amrex::MultiFab> ones;
       amrex::Vector<amrex::MultiFab const*> acoefs(finest_level + 1);
       amrex::Vector<amrex::Array<amrex::MultiFab const*, AMREX_SPACEDIM>>
@@ -1087,6 +1078,28 @@ DiffusionOp::compositeSolve(
 }
 #endif
 
+#ifdef AMREX_USE_EB
+void
+DiffusionOp::useEBData(const bool a_solve, const EBData a_data)
+{
+  // Rebuild the operator when it holds Neumann data and the call needs none
+  // or Dirichlet data, or Dirichlet data and the call needs Neumann data:
+  // MLEBABecLap keeps its EB data and cannot mix the two. Each call sets the
+  // scalars, coefficients and BCs again.
+  EBData& held = a_solve ? m_solve_eb_data : m_apply_eb_data;
+  const bool rebuild = (held == EBData::neumann && a_data != EBData::neumann) ||
+                       (held == EBData::dirichlet && a_data == EBData::neumann);
+  if (rebuild) {
+    (a_solve ? m_scal_solve_op : m_scal_apply_op) =
+      makeScalarOp(a_solve, a_solve ? m_ncomp_solve : m_ncomp);
+    held = EBData::none;
+  }
+  if (a_data != EBData::none) {
+    held = a_data;
+  }
+}
+#endif
+
 void
 DiffusionOp::computeDiffLap(
   amrex::Vector<amrex::MultiFab*> const& a_laps,
@@ -1099,6 +1112,9 @@ DiffusionOp::computeDiffLap(
   const int ncomp)
 {
   BL_PROFILE("DiffusionOp::computeDiffLap()");
+#ifdef AMREX_USE_EB
+  useEBData(false, EBData::none);
+#endif
 
   //----------------------------------------------------------------
   // Checks
@@ -1212,6 +1228,9 @@ DiffusionOp::computeDiffFluxes(
   amrex::Vector<amrex::MultiFab const*> const& a_boundary)
 {
   BL_PROFILE("DiffusionOp::computeDiffFluxes()");
+#ifdef AMREX_USE_EB
+  useEBData(false, EBData::none);
+#endif
 
   //----------------------------------------------------------------
   // Checks
@@ -1376,7 +1395,8 @@ DiffusionOp::computeDiffFluxes(
   amrex::Vector<amrex::BCRec> a_bcrec,
   const int ncomp,
   const int do_avgDown,
-  amrex::Vector<amrex::MultiFab const*> const& a_boundary)
+  amrex::Vector<amrex::MultiFab const*> const& a_boundary,
+  const bool a_EBneumann)
 {
   BL_PROFILE("DiffusionOp::computeDiffFluxes()");
 
@@ -1387,6 +1407,12 @@ DiffusionOp::computeDiffFluxes(
   AMREX_ASSERT(a_phi[0]->nComp() >= phi_comp + ncomp);
   AMREX_ASSERT(a_bcoeff[0]->nComp() >= bcoeff_comp + ncomp);
   AMREX_ASSERT(a_bcrec.size() >= ncomp);
+
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    !a_EBneumann ||
+      validEBNeumannData(*a_EBvalue[0], 0, *a_EBbcoeff[0], 0, ncomp),
+    "DiffusionOp: the EB Neumann data needs ncomp components");
+  useEBData(false, a_EBneumann ? EBData::neumann : EBData::dirichlet);
 
   const int finest_level = m_pelelm->finestLevel();
 
@@ -1480,7 +1506,13 @@ DiffusionOp::computeDiffFluxes(
       m_scal_apply_op->setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
       m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
-      m_scal_apply_op->setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
+      if (a_EBneumann) {
+        setEBNeumannData(
+          *m_scal_apply_op, lev, *a_EBvalue[lev], comp, *a_EBbcoeff[lev], comp,
+          m_ncomp);
+      } else {
+        m_scal_apply_op->setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
+      }
     }
 
     amrex::MLMG mlmg(*m_scal_apply_op);
@@ -1683,6 +1715,33 @@ DiffusionOp::useMatrixSolver() const
   return m_use_mlhypre || m_mg_type != amrex::MultigridType::geometric ||
          (!m_mg_bottom_solver.empty() && isMatrixBottomSolver(parseBottomSolver(
                                            m_mg_bottom_solver, "diffusion")));
+}
+
+std::unique_ptr<DiffusionOp::ScalarOp>
+DiffusionOp::makeScalarOp(const bool a_coarsen, const int a_ncomp) const
+{
+  amrex::LPInfo info;
+  if (a_coarsen) {
+    info.setAgglomeration(true);
+    info.setConsolidation(true);
+    info.setMaxCoarseningLevel(m_mg_max_coarsening_level);
+  } else {
+    info.setMaxCoarseningLevel(0);
+  }
+  const int finest_level = m_pelelm->finestLevel();
+#ifdef AMREX_USE_EB
+  amrex::Vector<amrex::EBFArrayBoxFactory const*> factories;
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    factories.push_back(&(m_pelelm->EBFactory(lev)));
+  }
+#else
+  const amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*> factories;
+#endif
+  auto op = std::make_unique<ScalarOp>(
+    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
+    m_pelelm->DistributionMap(0, finest_level), info, factories, a_ncomp);
+  op->setMaxOrder(m_mg_maxorder);
+  return op;
 }
 
 //---------------------------------------------------------------------------------------

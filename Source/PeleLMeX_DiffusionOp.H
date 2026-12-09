@@ -46,6 +46,10 @@ public:
     const std::string& a_label);
 
 #ifdef AMREX_USE_EB
+  // With an EB boundary condition: Dirichlet, a_phiEB the EB value and
+  // a_bcoeffEB the EB coefficient, or with a_EBneumann inhomogeneous
+  // Neumann, a_phiEB the normal derivative of phi (into the body) at the EB
+  // and a_bcoeffEB the EB coefficient, both with ncomp components
   void diffuse_scalar(
     amrex::Vector<amrex::MultiFab*> const& a_phi,
     const int phi_comp,
@@ -67,7 +71,8 @@ public:
     const int isPoissonSolve,
     const amrex::Real dt,
     amrex::Vector<amrex::MultiFab const*> const& a_boundary,
-    const std::string& a_label);
+    const std::string& a_label,
+    const bool a_EBneumann = false);
 #endif
 
   void computeDiffLap(
@@ -95,6 +100,8 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_boundary);
 
 #ifdef AMREX_USE_EB
+  // EB data as in the EB diffuse_scalar; a_EBflux receives the EB flux,
+  // -b_EB dphi/dn (into the body)
   void computeDiffFluxes(
     amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> const&
       a_fluxes,
@@ -111,7 +118,8 @@ public:
     amrex::Vector<amrex::BCRec> a_bcrec,
     const int ncomp,
     const int do_avgDown,
-    amrex::Vector<amrex::MultiFab const*> const& a_boundary);
+    amrex::Vector<amrex::MultiFab const*> const& a_boundary,
+    const bool a_EBneumann = false);
 #endif
 
   void computeGradient(
@@ -132,6 +140,14 @@ public:
   void readParameters();
   // hypre, PETSc or AlgMG solves (bottom, level 0 or composite)
   [[nodiscard]] bool useMatrixSolver() const;
+#ifdef AMREX_USE_EB
+  using ScalarOp = amrex::MLEBABecLap;
+#else
+  using ScalarOp = amrex::MLABecLaplacian;
+#endif
+  // Scalar operator: multigrid coarsening (solve) or none (apply, gradient)
+  [[nodiscard]] std::unique_ptr<ScalarOp>
+  makeScalarOp(bool a_coarsen, int a_ncomp) const;
 
   // Data and parameters
   PeleLM* m_pelelm;
@@ -145,6 +161,14 @@ public:
 
   // Poisson-like operator for gradients
   std::unique_ptr<amrex::MLEBABecLap> m_gradient_op;
+
+  // The EB data held by the apply and solve operators. AMReX keeps it once
+  // set and cannot mix EB Neumann and Dirichlet data: useEBData rebuilds the
+  // operator when a call needs the other kind, or no Neumann data
+  enum class EBData { none, dirichlet, neumann };
+  EBData m_apply_eb_data = EBData::none;
+  EBData m_solve_eb_data = EBData::none;
+  void useEBData(bool a_solve, EBData a_data);
 #else
   // Scalar diffusion apply operator
   std::unique_ptr<amrex::MLABecLaplacian> m_scal_apply_op;

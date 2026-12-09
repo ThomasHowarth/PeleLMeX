@@ -149,6 +149,12 @@ PeleLM::Setup()
             amrex::Print() << "    Imposing inhomogeneous Neumann conditions "
                               "for species on isothermal walls \n";
           }
+#ifdef AMREX_USE_EB
+          if (m_soretEB != 0) {
+            amrex::Print() << "    Imposing inhomogeneous Neumann conditions "
+                              "for species on isothermal EBs \n";
+          }
+#endif
         }
       } else {
         if (m_fixed_Le != 0) {
@@ -963,6 +969,26 @@ PeleLM::readParameters()
   pp.query("EBinflow", m_useEBinflow);
   if (m_isothermalEB != 0 || m_useEBinflow != 0) {
     checkEBInflowFunctions();
+  }
+  // Soret with isothermal EBs: species get inhomogeneous Neumann conditions
+  // on the EB (isothermalEBSpeciesData). The composite hypre solve
+  // (diffusion.use_mlhypre) has no EB Neumann condition, and plasma builds
+  // do not use it: those keep the zero species flux on the EB, which gives
+  // the same species fields.
+  if (m_use_soret != 0 && m_isothermalEB != 0) {
+    bool use_mlhypre = false;
+    amrex::ParmParse("diffusion").query("use_mlhypre", use_mlhypre);
+#ifdef PELE_USE_PLASMA
+    const bool plasma = true;
+#else
+    const bool plasma = false;
+#endif
+    m_soretEB = (use_mlhypre || plasma) ? 0 : 1;
+    if (m_soretEB == 0) {
+      amrex::Print() << "    Isothermal EB with Soret: zero species flux on "
+                        "the EB, without EB Neumann conditions ("
+                     << (plasma ? "plasma" : "diffusion.use_mlhypre") << ")\n";
+    }
   }
 #endif
 
