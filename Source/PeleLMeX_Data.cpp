@@ -38,11 +38,8 @@ PeleLM::LevelData::LevelData(
     if (a_has_divu != 0) {
       divu.define(ba, dm, 1, 1, amrex::MFInfo(), factory);
     }
-    if (a_use_soret != 0) {
-      diff_cc.define(ba, dm, 2 * NUM_SPECIES + 2, 1, amrex::MFInfo(), factory);
-    } else {
-      diff_cc.define(ba, dm, NUM_SPECIES + 2, 1, amrex::MFInfo(), factory);
-    }
+    diff_cc.define(
+      ba, dm, TransComp::nComp(a_use_soret != 0), 1, amrex::MFInfo(), factory);
 
 #ifdef PELE_USE_PLASMA
     diffE_cc.define(ba, dm, 1, 1, amrex::MFInfo(), factory);
@@ -61,12 +58,7 @@ PeleLM::LevelDataReact::LevelDataReact(
   const amrex::DistributionMapping& dm,
   const amrex::FabFactory<amrex::FArrayBox>& factory)
 {
-#ifdef PELE_USE_PLASMA
-  constexpr int IRsize = NUM_SPECIES + 1;
-#else
-  constexpr int IRsize = NUM_SPECIES;
-#endif
-  I_R.define(ba, dm, IRsize, 0, amrex::MFInfo(), factory);
+  I_R.define(ba, dm, nCompIR(), 0, amrex::MFInfo(), factory);
   functC.define(ba, dm, 1, 0, amrex::MFInfo(), factory);
 }
 
@@ -107,7 +99,7 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
+        ba[lev], dm[lev], DiffComp::NComp, nGrowAdv, amrex::MFInfo(),
         *factory[lev]);
     }
     if (a_nAux > 0) {
@@ -139,13 +131,13 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dn.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
+        ba[lev], dm[lev], DiffComp::NComp, nGrowAdv, amrex::MFInfo(),
         *factory[lev]);
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
+        ba[lev], dm[lev], DiffComp::NComp, nGrowAdv, amrex::MFInfo(),
         *factory[lev]);
       Dhat.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
+        ba[lev], dm[lev], DiffComp::NComp, nGrowAdv, amrex::MFInfo(),
         *factory[lev]);
       if (a_use_wbar != 0) {
         Dwbar.emplace_back(
@@ -227,15 +219,9 @@ PeleLM::AdvanceAdvData::AdvanceAdvData(
       AofS.emplace_back(
         ba[lev], dm[lev], NVAR, 0, amrex::MFInfo(), *factory[lev]);
       chi.emplace_back(ba[lev], dm[lev], 1, 1, amrex::MFInfo(), *factory[lev]);
-#ifdef PELE_USE_PLASMA
       Forcing.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]); // Species + TEMP + nE
-#else
-      Forcing.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 1, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]); // Species + TEMP
-#endif
+        ba[lev], dm[lev], nCompForcing(), nGrowAdv, amrex::MFInfo(),
+        *factory[lev]);
       mac_divu.emplace_back(
         ba[lev], dm[lev], 1, nGrowAdv, amrex::MFInfo(), *factory[lev]);
     }
@@ -323,7 +309,7 @@ PeleLM::copyTransportOldToNew()
     if (m_incompressible == 0) {
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->diff_cc, m_leveldata_old[lev]->diff_cc, 0, 0,
-        NUM_SPECIES + 2, 1);
+        m_leveldata_old[lev]->diff_cc.nComp(), 1);
 #ifdef PELE_USE_PLASMA
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->diffE_cc, m_leveldata_old[lev]->diffE_cc, 0, 0, 1,
@@ -349,7 +335,7 @@ PeleLM::copyDiffusionOldToNew(const std::unique_ptr<AdvanceDiffData>& diffData)
 {
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(
-      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, NUM_SPECIES + 2,
+      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, DiffComp::NComp,
       m_nGrowAdv);
     if (m_nAux > 0) {
       amrex::MultiFab::Copy(

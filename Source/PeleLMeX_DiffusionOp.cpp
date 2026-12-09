@@ -196,6 +196,7 @@ DiffusionOp::diffuse_scalar(
   amrex::Vector<amrex::MultiFab const*> const& a_density,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
   const int bcoeff_comp,
+  const TurbContrib a_turb,
   amrex::Vector<amrex::BCRec> a_bcrec,
   const int ncomp,
   const int isPoissonSolve,
@@ -341,12 +342,11 @@ DiffusionOp::diffuse_scalar(
 
       if (have_bcoeff != 0) {
         constexpr int doZeroVisc = 1;
-        constexpr int addTurbContrib = 1;
         amrex::Vector<amrex::BCRec> subBCRec = {
           a_bcrec.begin() + comp, a_bcrec.begin() + comp + m_ncomp_solve};
         bcoeff_lev[lev] = m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp_solve, doZeroVisc, subBCRec,
-          *a_bcoeff[lev], addTurbContrib);
+          *a_bcoeff[lev], a_turb);
         auto& bcoeff_ec = bcoeff_lev[lev];
         if (mesh_mapping) {
           // bcoeff_i -> (J/fac_i^2) . bcoeff on face i
@@ -640,6 +640,7 @@ DiffusionOp::diffuse_scalar(
   amrex::Vector<amrex::MultiFab const*> const& a_density,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
   const int bcoeff_comp,
+  const TurbContrib a_turb,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeffEB,
   const int /*bcoeffEB_comp*/,
   amrex::Vector<amrex::BCRec> a_bcrec,
@@ -760,12 +761,11 @@ DiffusionOp::diffuse_scalar(
 
       if (have_bcoeff != 0) {
         constexpr int doZeroVisc = 1;
-        constexpr int addTurbContrib = 1;
         amrex::Vector<amrex::BCRec> subBCRec = {
           a_bcrec.begin() + comp, a_bcrec.begin() + comp + m_ncomp_solve};
         bcoeff_lev[lev] = m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp_solve, doZeroVisc, subBCRec,
-          *a_bcoeff[lev], addTurbContrib);
+          *a_bcoeff[lev], a_turb);
         m_scal_solve_op->setBCoeffs(
           lev, GetArrOfConstPtrs(bcoeff_lev[lev]),
           amrex::MLMG::Location::FaceCentroid);
@@ -1147,13 +1147,12 @@ DiffusionOp::computeDiffLap(
         *a_laps[lev], amrex::make_alias, lap_comp + comp, m_ncomp);
       component.emplace_back(phi[lev], amrex::make_alias, comp, m_ncomp);
       constexpr int doZeroVisc = 0;
-      constexpr int addTurbContrib = 0;
       amrex::Vector<amrex::BCRec> subBCRec = {
         a_bcrec.begin() + comp, a_bcrec.begin() + comp + m_ncomp};
       amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> bcoeff_ec =
         m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp, doZeroVisc, subBCRec,
-          *a_bcoeff[lev], addTurbContrib);
+          *a_bcoeff[lev], TurbContrib::None);
       if (mesh_mapping) {
         // bcoeff_i -> (J/fac_i^2) . bcoeff on face i
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -1206,6 +1205,7 @@ DiffusionOp::computeDiffFluxes(
   amrex::Vector<amrex::MultiFab const*> const& a_density,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
   const int bcoeff_comp,
+  const TurbContrib a_turb,
   amrex::Vector<amrex::BCRec> a_bcrec,
   const int ncomp,
   const int do_avgDown,
@@ -1298,13 +1298,12 @@ DiffusionOp::computeDiffFluxes(
       }
 
       constexpr int doZeroVisc = 1;
-      constexpr int addTurbContrib = 1;
       amrex::Vector<amrex::BCRec> subBCRec = {
         a_bcrec.begin() + comp, a_bcrec.begin() + comp + m_ncomp};
       amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> bcoeff_ec =
         m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp, doZeroVisc, subBCRec,
-          *a_bcoeff[lev], addTurbContrib);
+          *a_bcoeff[lev], a_turb);
       if (mesh_mapping) {
         // bcoeff_i -> (J/fac_i^2) . bcoeff on face i; returned fluxes
         // live in Xi-space (consumers apply their own /J on the
@@ -1371,6 +1370,7 @@ DiffusionOp::computeDiffFluxes(
   amrex::Vector<amrex::MultiFab const*> const& a_density,
   amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
   const int bcoeff_comp,
+  const TurbContrib a_turb,
   amrex::Vector<amrex::MultiFab const*> const& a_EBvalue,
   amrex::Vector<amrex::MultiFab const*> const& a_EBbcoeff,
   amrex::Vector<amrex::BCRec> a_bcrec,
@@ -1467,13 +1467,12 @@ DiffusionOp::computeDiffFluxes(
         boundary.emplace_back(phi[lev], amrex::make_alias, comp, m_ncomp);
       }
       constexpr int doZeroVisc = 1;
-      constexpr int addTurbContrib = 1;
       amrex::Vector<amrex::BCRec> subBCRec = {
         a_bcrec.begin() + comp, a_bcrec.begin() + comp + m_ncomp};
       amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> bcoeff_ec =
         m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp, doZeroVisc, subBCRec,
-          *a_bcoeff[lev], addTurbContrib);
+          *a_bcoeff[lev], a_turb);
       laps.emplace_back(
         a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
         amrex::MFInfo(), a_phi[lev]->Factory());
@@ -1840,10 +1839,9 @@ DiffusionTensorOp::compute_divtau(
       m_apply_op->setACoeffs(lev, *a_density[lev]);
     }
     constexpr int doZeroVisc = 0;
-    constexpr int addTurbContrib = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec =
       m_pelelm->getDiffusivity(
-        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], addTurbContrib);
+        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], TurbContrib::Viscosity);
     m_apply_op->setShearViscosity(
       lev, GetArrOfConstPtrs(beta_ec), amrex::MLMG::Location::FaceCentroid);
     if (m_pelelm->m_useEBinflow != 0) {
@@ -1874,10 +1872,9 @@ DiffusionTensorOp::compute_divtau(
       m_apply_op->setACoeffs(lev, *a_density[lev]);
     }
     constexpr int doZeroVisc = 0;
-    constexpr int addTurbContrib = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec =
       m_pelelm->getDiffusivity(
-        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], addTurbContrib);
+        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], TurbContrib::Viscosity);
     if (mesh_mapping) {
       // beta_i -> (J/fac_i^2) . beta on face i
       auto* mm = m_pelelm->meshMap();
@@ -1988,10 +1985,9 @@ DiffusionTensorOp::diffuse_velocity(
       m_solve_op->setACoeffs(lev, m_pelelm->m_rho);
     }
     constexpr int doZeroVisc = 0;
-    constexpr int addTurbContrib = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec =
       m_pelelm->getDiffusivity(
-        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], addTurbContrib);
+        lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], TurbContrib::Viscosity);
     if (mesh_mapping) {
       // beta_i -> (J/fac_i^2) . beta on face i
       for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -2324,9 +2320,8 @@ DiffusionTensorOp::diffuse_velocity_composite(
       amrex::MultiFab::Multiply(acoef[lev], mm->detJ_cc(lev), 0, 0, 1, 0);
     }
     constexpr int doZeroVisc = 0;
-    constexpr int addTurbContrib = 1;
     beta_lev[lev] = m_pelelm->getDiffusivity(
-      lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], addTurbContrib);
+      lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], TurbContrib::Viscosity);
     auto& beta_ec = beta_lev[lev];
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       if (mesh_mapping) {

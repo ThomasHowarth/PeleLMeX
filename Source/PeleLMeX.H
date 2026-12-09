@@ -6,6 +6,7 @@
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
+#include "PeleLMeX_Layouts.H"
 #include "PeleLMeX_Derive.H"
 #include "pelelmex_prob.H"
 #include "PeleLMeX_DiffusionOp.H"
@@ -594,7 +595,7 @@ public:
    * \param doZeroVisc zero_visc() call trigger
    * \param a_bcrec boundary conditions for the required components
    * \param a_diff_cc cell-centered data
-   * \param addTurbContrib turbulent contribution increment trigger
+   * \param a_turb LES turbulent coefficient to add (ignored without LES)
    */
   amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> getDiffusivity(
     const int lev,
@@ -603,7 +604,23 @@ public:
     const int doZeroVisc,
     const amrex::Vector<amrex::BCRec>& bcrec,
     const amrex::MultiFab& beta_cc,
-    const int addTurbContrib = 0);
+    const TurbContrib a_turb);
+
+#ifdef PELE_USE_PLASMA
+  // Molecular coefficient only (TurbContrib::None). Only for Source/Plasma's
+  // callers until its rewrite; other code must state the TurbContrib.
+  amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> getDiffusivity(
+    const int lev,
+    const int beta_comp,
+    const int ncomp,
+    const int doZeroVisc,
+    const amrex::Vector<amrex::BCRec>& bcrec,
+    const amrex::MultiFab& beta_cc)
+  {
+    return getDiffusivity(
+      lev, beta_comp, ncomp, doZeroVisc, bcrec, beta_cc, TurbContrib::None);
+  }
+#endif
 
   /**
    * \brief Compute the explicit face-centered diffusion fluxes on all levels
@@ -1938,14 +1955,7 @@ public:
 #endif
   }
 
-  static constexpr int nCompForcing()
-  {
-#ifdef PELE_USE_PLASMA
-    return NUM_SPECIES + 2;
-#else
-    return NUM_SPECIES + 1;
-#endif
-  }
+  static constexpr int nCompForcing() { return ForceComp::NComp; }
 
   amrex::FabFactory<amrex::FArrayBox> const& Factory(int lev) const noexcept
   {

@@ -60,7 +60,7 @@ PeleLM::advanceChemistry(
     auto const& rhoH_n = ldataNew_p->state.array(mfi, RHOH);
     auto const& temp_n = ldataNew_p->state.array(mfi, TEMP);
     auto const& extF_rhoY = a_extForcing.array(mfi, 0);
-    auto const& extF_rhoH = a_extForcing.array(mfi, NUM_SPECIES);
+    auto const& extF_rhoH = a_extForcing.array(mfi, ForceComp::RhoH);
     auto const& fcl = ldataR_p->functC.array(mfi);
     auto const& mask_arr = mask.array(mfi);
 
@@ -84,7 +84,7 @@ PeleLM::advanceChemistry(
 #ifdef PELE_USE_PLASMA
     // Pass nE -> rhoY_e & FnE -> FrhoY_e
     auto const& nE_o = ldataOld_p->state.const_array(mfi, NE);
-    auto const& FnE = a_extForcing.array(mfi, NUM_SPECIES + 1);
+    auto const& FnE = a_extForcing.array(mfi, ForceComp::nE);
     auto const& rhoYe_n = ldataNew_p->state.array(mfi, FIRSTSPEC + E_ID);
     auto const& FrhoYe = a_extForcing.array(mfi, E_ID);
     auto eos = pele::physics::PhysicsType::eos(&eos_parms.host_parm());
@@ -166,7 +166,7 @@ PeleLM::advanceChemistry(
      dt_inv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
       amrex::Array4<amrex::Real const> nE_o(state_o_ma[box_no], NE);
       amrex::Array4<amrex::Real const> nE_n(state_n_ma[box_no], NE);
-      amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], NUM_SPECIES + 1);
+      amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], ForceComp::nE);
       amrex::Array4<amrex::Real> nEdot(rhoYdot_ma[box_no], NUM_SPECIES);
       nEdot(i, j, k) = -(nE_o(i, j, k) - nE_n(i, j, k)) * dt_inv - FnE(i, j, k);
     });
@@ -189,7 +189,7 @@ PeleLM::advanceChemistryBAChem(
 
   // Set chemistry MFs based on baChem and dmapChem
   amrex::MultiFab chemState(
-    *m_baChem[lev], *m_dmapChem[lev], NUM_SPECIES + 3, 0);
+    *m_baChem[lev], *m_dmapChem[lev], ChemComp::NComp, 0);
   amrex::MultiFab chemForcing(
     *m_baChem[lev], *m_dmapChem[lev], nCompForcing(), 0);
   amrex::MultiFab functC(*m_baChem[lev], *m_dmapChem[lev], 1, 0);
@@ -206,7 +206,7 @@ PeleLM::advanceChemistryBAChem(
 #endif
 
   // ParallelCopy into chem MFs
-  chemState.ParallelCopy(ldataOld_p->state, FIRSTSPEC, 0, NUM_SPECIES + 3);
+  chemState.ParallelCopy(ldataOld_p->state, FIRSTSPEC, 0, ChemComp::NComp);
   chemForcing.ParallelCopy(a_extForcing, 0, 0, nCompForcing());
 #ifdef PELE_USE_PLASMA
   chemnE.ParallelCopy(ldataOld_p->state, NE, 0, 1);
@@ -221,11 +221,11 @@ PeleLM::advanceChemistryBAChem(
 #endif
   for (amrex::MFIter mfi(chemState, mfi_info); mfi.isValid(); ++mfi) {
     const amrex::Box& bx = mfi.tilebox();
-    auto const& rhoY_o = chemState.array(mfi, 0);
-    auto const& rhoH_o = chemState.array(mfi, NUM_SPECIES);
-    auto const& temp_o = chemState.array(mfi, NUM_SPECIES + 1);
-    auto const& extF_rhoY = chemForcing.array(mfi, 0);
-    auto const& extF_rhoH = chemForcing.array(mfi, NUM_SPECIES);
+    auto const& rhoY_o = chemState.array(mfi, ChemComp::RhoY);
+    auto const& rhoH_o = chemState.array(mfi, ChemComp::RhoH);
+    auto const& temp_o = chemState.array(mfi, ChemComp::Temp);
+    auto const& extF_rhoY = chemForcing.array(mfi, ForceComp::RhoY);
+    auto const& extF_rhoH = chemForcing.array(mfi, ForceComp::RhoH);
     auto const& fcl = functC.array(mfi);
     auto const& mask_arr = mask.array(mfi);
 
@@ -246,7 +246,7 @@ PeleLM::advanceChemistryBAChem(
 #ifdef PELE_USE_PLASMA
     // Pass nE -> rhoY_e & FnE -> FrhoY_e
     auto const& nE_o = chemnE.array(mfi);
-    auto const& FnE = chemForcing.array(mfi, NUM_SPECIES + 1);
+    auto const& FnE = chemForcing.array(mfi, ForceComp::nE);
     auto const& rhoYe_o = chemState.array(mfi, E_ID);
     auto const& FrhoYe = chemForcing.array(mfi, E_ID);
     auto eos = pele::physics::PhysicsType::eos(&eos_parms.host_parm());
@@ -313,8 +313,8 @@ PeleLM::advanceChemistryBAChem(
 
   // ParallelCopy into newstate MFs
   // Get the entire new state
-  amrex::MultiFab StateTemp(grids[lev], dmap[lev], NUM_SPECIES + 3, 0);
-  StateTemp.ParallelCopy(chemState, 0, 0, NUM_SPECIES + 3);
+  amrex::MultiFab StateTemp(grids[lev], dmap[lev], ChemComp::NComp, 0);
+  StateTemp.ParallelCopy(chemState, 0, 0, ChemComp::NComp);
   ldataR_p->functC.ParallelCopy(functC, 0, 0, 1);
 #ifdef PELE_USE_PLASMA
   amrex::MultiFab nETemp(grids[lev], dmap[lev], 1, 0);
@@ -350,12 +350,12 @@ PeleLM::advanceChemistryBAChem(
   ] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
       amrex::Array4<amrex::Real> rhoH_n(state_n_ma[box_no], RHOH);
       amrex::Array4<amrex::Real> temp_n(state_n_ma[box_no], TEMP);
-      rhoH_n(i, j, k) = state_tmp_ma[box_no](i, j, k, NUM_SPECIES);
-      temp_n(i, j, k) = state_tmp_ma[box_no](i, j, k, NUM_SPECIES + 1);
+      rhoH_n(i, j, k) = state_tmp_ma[box_no](i, j, k, ChemComp::RhoH);
+      temp_n(i, j, k) = state_tmp_ma[box_no](i, j, k, ChemComp::Temp);
 #ifdef PELE_USE_PLASMA
       amrex::Array4<amrex::Real> nE_n(state_n_ma[box_no], NE);
       amrex::Array4<amrex::Real const> nE_o(state_o_ma[box_no], NE);
-      amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], NUM_SPECIES + 1);
+      amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], ForceComp::nE);
       amrex::Array4<amrex::Real> nEdot(rhoYdot_ma[box_no], NUM_SPECIES);
       // Pass into leveldata_new
       nE_n(i, j, k) = nE_tmp_ma[box_no](i, j, k);
@@ -469,7 +469,7 @@ PeleLM::getScalarReactForce(const std::unique_ptr<AdvanceAdvData>& advData)
       advData->Forcing[lev],
       [state_o_ma, state_n_ma, extF_ma,
        dtinv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-        amrex::Array4<amrex::Real> extF_rhoH(extF_ma[box_no], NUM_SPECIES);
+        amrex::Array4<amrex::Real> extF_rhoH(extF_ma[box_no], ForceComp::RhoH);
         amrex::Array4<amrex::Real const> rhoH_n(state_n_ma[box_no], RHOH);
         amrex::Array4<amrex::Real const> rhoH_o(state_o_ma[box_no], RHOH);
         extF_rhoH(i, j, k) = (rhoH_n(i, j, k) - rhoH_o(i, j, k)) * dtinv;

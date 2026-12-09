@@ -301,8 +301,9 @@ PeleLM::macProject(
     } else {
       auto* ldata_p = getLevelDataPtr(lev, a_time);
       constexpr int doZeroVisc = 0;
-      rho_inv[lev] =
-        getDiffusivity(lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state);
+      rho_inv[lev] = getDiffusivity(
+        lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state,
+        TurbContrib::None);
       for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         rho_inv[lev][idim].invert(m_dt / 2.0, 0);
         rho_inv[lev][idim].FillBoundary(geom[lev].periodicity());

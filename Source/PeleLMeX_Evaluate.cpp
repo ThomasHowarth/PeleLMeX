@@ -10,7 +10,6 @@ PeleLM::Evaluate()
   //----------------------------------------------------------------
   // Check that requested evaluate entries exist and determine the size
   // of the container and entries names
-  int ncomp = 0;
   amrex::Vector<std::string> plt_VarsName;
   for (int ivar = 0; ivar < m_evaluatePlotVarCount; ++ivar) {
     bool itexists = derive_lst.canDerive(m_evaluatePlotVars[ivar]) ||
@@ -22,21 +21,19 @@ PeleLM::Evaluate()
     }
     if (derive_lst.canDerive(m_evaluatePlotVars[ivar])) {
       const PeleLMDeriveRec* rec = derive_lst.get(m_evaluatePlotVars[ivar]);
-      ncomp += rec->numDerive();
       for (int dvar = 0; dvar < rec->numDerive(); ++dvar) {
         plt_VarsName.push_back(rec->variableName(dvar));
       }
     } else if (evaluate_lst.canDerive(m_evaluatePlotVars[ivar])) {
       const PeleLMDeriveRec* rec = evaluate_lst.get(m_evaluatePlotVars[ivar]);
-      ncomp += rec->numDerive();
       for (int dvar = 0; dvar < rec->numDerive(); ++dvar) {
         plt_VarsName.push_back(rec->variableName(dvar));
       }
     } else if (isStateVariable(m_evaluatePlotVars[ivar])) {
-      ncomp += 1;
       plt_VarsName.push_back(m_evaluatePlotVars[ivar]);
     }
   }
+  const int ncomp = static_cast<int>(plt_VarsName.size());
 
   //----------------------------------------------------------------
   // Define the outgoing container
@@ -65,6 +62,11 @@ PeleLM::Evaluate()
     // the entire multi-level hierarchy
     if (evaluate_lst.canDerive(m_evaluatePlotVars[ivar])) {
       MLevaluate(GetVecOfPtrs(mf_plt), cnt, cntIncr, m_evaluatePlotVars[ivar]);
+      if (cntIncr != evaluate_lst.get(m_evaluatePlotVars[ivar])->numDerive()) {
+        amrex::Abort(
+          "Evaluate: " + m_evaluatePlotVars[ivar] +
+          " filled a different number of components than it registered");
+      }
 
       // Regular derived functions and State entries are called on a per level
       // basis derive function can handle both derived and state entries
@@ -80,6 +82,7 @@ PeleLM::Evaluate()
     }
     cnt += cntIncr;
   }
+  AMREX_ALWAYS_ASSERT(cnt == ncomp); // derived entries included
 
   //----------------------------------------------------------------
   // Write the evaluated variables to disc
@@ -179,9 +182,9 @@ PeleLM::MLevaluate(
     computeDifferentialDiffusionTerms(AmrNewTime, diffData);
     for (int lev = 0; lev <= finest_level; ++lev) {
       amrex::MultiFab::Copy(
-        *a_MFVec[lev], diffData->Dnp1[lev], 0, a_comp, NUM_SPECIES + 2, 0);
+        *a_MFVec[lev], diffData->Dnp1[lev], 0, a_comp, DiffComp::NComp, 0);
     }
-    nComp = NUM_SPECIES + 2;
+    nComp = DiffComp::NComp;
   } else if (a_var == "advTerm") {
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> aliasMF(finest_level + 1);
     for (int lev = 0; lev <= finest_level; ++lev) {
@@ -225,21 +228,14 @@ PeleLM::MLevaluate(
     calcDiffusivity(AmrNewTime);
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
+      // diff_cc layout, viscosity taken from visc_cc
       amrex::MultiFab::Copy(
-        *a_MFVec[lev], ldata_p->diff_cc, 0, a_comp, NUM_SPECIES + 1, 0);
+        *a_MFVec[lev], ldata_p->diff_cc, 0, a_comp, ldata_p->diff_cc.nComp(),
+        0);
       amrex::MultiFab::Copy(
-        *a_MFVec[lev], ldata_p->visc_cc, 0, a_comp + NUM_SPECIES + 1, 1, 0);
-      if (m_use_soret != 0) {
-        amrex::MultiFab::Copy(
-          *a_MFVec[lev], ldata_p->diff_cc, NUM_SPECIES + 2,
-          a_comp + NUM_SPECIES + 2, NUM_SPECIES, 0);
-      }
+        *a_MFVec[lev], ldata_p->visc_cc, 0, a_comp + TransComp::Mu, 1, 0);
     }
-    if (m_use_soret != 0) {
-      nComp = 2 * NUM_SPECIES + 2;
-    } else {
-      nComp = NUM_SPECIES + 2;
-    }
+    nComp = getLevelDataPtr(0, AmrNewTime)->diff_cc.nComp();
   } else if (a_var == "velForce") {
     // Velocity forces used in computing the velocity advance
     constexpr int add_gradP = 0;

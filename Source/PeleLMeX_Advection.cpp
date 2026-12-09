@@ -330,13 +330,13 @@ PeleLM::getScalarAdvForce(
         amrex::Array4<const amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
         amrex::Array4<const amrex::Real> T(state_ma[box_no], TEMP);
         amrex::Array4<const amrex::Real> dn(dn_ma[box_no], 0);
-        amrex::Array4<const amrex::Real> ddn(dn_ma[box_no], NUM_SPECIES + 1);
+        amrex::Array4<const amrex::Real> ddn(dn_ma[box_no], DiffComp::DiffDiff);
         amrex::Array4<const amrex::Real> dn_aux(dn_aux_ma[box_no], 0);
         amrex::Array4<const amrex::Real> r(r_ma[box_no], 0);
         amrex::Array4<amrex::Real> extRhoY(ext_ma[box_no], FIRSTSPEC);
         amrex::Array4<amrex::Real> extRhoH(ext_ma[box_no], RHOH);
         amrex::Array4<amrex::Real> fY(adv_ma[box_no], 0);
-        amrex::Array4<amrex::Real> fT(adv_ma[box_no], NUM_SPECIES);
+        amrex::Array4<amrex::Real> fT(adv_ma[box_no], ForceComp::RhoH);
         amrex::Array4<amrex::Real> fAux(adv_aux_ma[box_no], 0);
         buildAdvectionForcing(
           i, j, k, rho, rhoY, T, dn, ddn, r, extRhoY, extRhoH, dp0dt,
@@ -396,7 +396,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       fluxes[lev][idim].define(
         amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
-        dmap[lev], NUM_SPECIES + 1, 0, amrex::MFInfo(),
+        dmap[lev], AdvFluxComp::NComp, 0, amrex::MFInfo(),
         Factory(lev)); // Species + RhoH
       if (m_nAux > 0) {
         fluxes_aux[lev][idim].define(
@@ -423,7 +423,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       edgeState[idim].define(
         amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
-        dmap[lev], NUM_SPECIES + 3, nGrow, amrex::MFInfo(), Factory(lev));
+        dmap[lev], AdvEdgeComp::NComp, nGrow, amrex::MFInfo(), Factory(lev));
     }
 
 #ifdef PELE_USE_PLASMA
@@ -473,9 +473,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
         , auto const& fy = fluxes[lev][1].array(mfi, 0);
         , auto const& fz = fluxes[lev][2].array(mfi, 0);)
       AMREX_D_TERM(
-        auto const& edgex = edgeState[0].array(mfi, 1);
-        , auto const& edgey = edgeState[1].array(mfi, 1);
-        , auto const& edgez = edgeState[2].array(mfi, 1);)
+        auto const& edgex = edgeState[0].array(mfi, AdvEdgeComp::RhoY);
+        , auto const& edgey = edgeState[1].array(mfi, AdvEdgeComp::RhoY);
+        , auto const& edgez = edgeState[2].array(mfi, AdvEdgeComp::RhoY);)
       auto const& divu_arr = divu.const_array(mfi);
       auto const& rhoY_arr = ldata_p->state.const_array(mfi, FIRSTSPEC);
       auto const& force_arr = advData->Forcing[lev].const_array(mfi, 0);
@@ -516,9 +516,12 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
           , auto const& fy_ions = fluxes[lev][1].array(mfi, ion_idx);
           , auto const& fz_ions = fluxes[lev][2].array(mfi, ion_idx);)
         AMREX_D_TERM(
-          auto const& edgex_ions = edgeState[0].array(mfi, 1 + ion_idx);
-          , auto const& edgey_ions = edgeState[1].array(mfi, 1 + ion_idx);
-          , auto const& edgez_ions = edgeState[2].array(mfi, 1 + ion_idx);)
+          auto const& edgex_ions =
+            edgeState[0].array(mfi, AdvEdgeComp::RhoY + ion_idx);
+          , auto const& edgey_ions =
+              edgeState[1].array(mfi, AdvEdgeComp::RhoY + ion_idx);
+          , auto const& edgez_ions =
+              edgeState[2].array(mfi, AdvEdgeComp::RhoY + ion_idx);)
         auto const& rhoYions_arr =
           ldata_p->state.const_array(mfi, FIRSTSPEC + ion_idx);
         auto const& forceions_arr =
@@ -672,19 +675,19 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
         , auto const& vmac = umacE[1]->const_array(mfi);
         , auto const& wmac = umacE[2]->const_array(mfi);)
       AMREX_D_TERM(
-        auto const& fx = fluxes[lev][0].array(mfi, NUM_SPECIES);
+        auto const& fx = fluxes[lev][0].array(mfi, AdvFluxComp::RhoH);
         , // Put temp fluxes in place of rhoH
-        auto const& fy = fluxes[lev][1].array(mfi, NUM_SPECIES);
+        auto const& fy = fluxes[lev][1].array(mfi, AdvFluxComp::RhoH);
         , // will be overwritten later
-        auto const& fz = fluxes[lev][2].array(mfi, NUM_SPECIES);)
+        auto const& fz = fluxes[lev][2].array(mfi, AdvFluxComp::RhoH);)
       AMREX_D_TERM(
-        auto const& edgex = edgeState[0].array(mfi, NUM_SPECIES + 2);
-        , auto const& edgey = edgeState[1].array(mfi, NUM_SPECIES + 2);
-        , auto const& edgez = edgeState[2].array(mfi, NUM_SPECIES + 2);)
+        auto const& edgex = edgeState[0].array(mfi, AdvEdgeComp::Temp);
+        , auto const& edgey = edgeState[1].array(mfi, AdvEdgeComp::Temp);
+        , auto const& edgez = edgeState[2].array(mfi, AdvEdgeComp::Temp);)
       auto const& divu_arr = divu.const_array(mfi);
       auto const& temp_arr = ldata_p->state.const_array(mfi, TEMP);
       auto const& force_arr =
-        advData->Forcing[lev].const_array(mfi, NUM_SPECIES);
+        advData->Forcing[lev].const_array(mfi, ForceComp::RhoH);
       constexpr bool is_velocity = false;
       constexpr bool fluxes_are_area_weighted = false;
       constexpr bool knownEdgeState = false;
@@ -718,10 +721,10 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
 
       for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         const amrex::Box& ebx = amrex::surroundingNodes(bx, idim);
-        auto const& rho = edgeState[idim].const_array(mfi, 0);
-        auto const& rhoY = edgeState[idim].const_array(mfi, 1);
-        auto const& T = edgeState[idim].const_array(mfi, NUM_SPECIES + 2);
-        auto const& rhoHm = edgeState[idim].array(mfi, NUM_SPECIES + 1);
+        auto const& rho = edgeState[idim].const_array(mfi, AdvEdgeComp::Rho);
+        auto const& rhoY = edgeState[idim].const_array(mfi, AdvEdgeComp::RhoY);
+        auto const& T = edgeState[idim].const_array(mfi, AdvEdgeComp::Temp);
+        auto const& rhoHm = edgeState[idim].array(mfi, AdvEdgeComp::RhoH);
 #ifdef AMREX_USE_EB
         if (flagfab.getType(ebx) == amrex::FabType::covered) { // Covered boxes
           amrex::ParallelFor(
@@ -766,17 +769,17 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
         , auto const& vmac = umacE[1]->const_array(mfi);
         , auto const& wmac = umacE[2]->const_array(mfi);)
       AMREX_D_TERM(
-        auto const& fx = fluxes[lev][0].array(mfi, NUM_SPECIES);
-        , auto const& fy = fluxes[lev][1].array(mfi, NUM_SPECIES);
-        , auto const& fz = fluxes[lev][2].array(mfi, NUM_SPECIES);)
+        auto const& fx = fluxes[lev][0].array(mfi, AdvFluxComp::RhoH);
+        , auto const& fy = fluxes[lev][1].array(mfi, AdvFluxComp::RhoH);
+        , auto const& fz = fluxes[lev][2].array(mfi, AdvFluxComp::RhoH);)
       AMREX_D_TERM(
-        auto const& edgex = edgeState[0].array(mfi, NUM_SPECIES + 1);
-        , auto const& edgey = edgeState[1].array(mfi, NUM_SPECIES + 1);
-        , auto const& edgez = edgeState[2].array(mfi, NUM_SPECIES + 1);)
+        auto const& edgex = edgeState[0].array(mfi, AdvEdgeComp::RhoH);
+        , auto const& edgey = edgeState[1].array(mfi, AdvEdgeComp::RhoH);
+        , auto const& edgez = edgeState[2].array(mfi, AdvEdgeComp::RhoH);)
       auto const& divu_arr = divu.const_array(mfi);
       auto const& rhoh_arr = ldata_p->state.const_array(mfi, RHOH);
       auto const& force_arr =
-        advData->Forcing[lev].const_array(mfi, NUM_SPECIES);
+        advData->Forcing[lev].const_array(mfi, ForceComp::RhoH);
       constexpr bool is_velocity = false;
       constexpr bool fluxes_are_area_weighted = false;
       constexpr bool knownEdgeState = true;
@@ -794,7 +797,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
         m_Godunov_ppm != 0, m_Godunov_ForceInTrans != 0, is_velocity,
         fluxes_are_area_weighted, m_advection_type, m_Godunov_ppm_limiter);
     }
-    scaleMappedAdvFluxes(lev, fluxes[lev], 0, NUM_SPECIES + 1);
+    scaleMappedAdvFluxes(lev, fluxes[lev], 0, AdvFluxComp::NComp);
     if (m_nAux > 0) {
       scaleMappedAdvFluxes(lev, fluxes_aux[lev], 0, m_nAux);
     }
@@ -874,7 +877,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
   //----------------------------------------------------------------
   // Fluxes divergence to get the scalars advection term
   auto AdvTypeAll =
-    fetchAdvTypeArray(FIRSTSPEC, NUM_SPECIES + 1); // Species+RhoH
+    fetchAdvTypeArray(FIRSTSPEC, AdvFluxComp::NComp); // Species+RhoH
   auto AdvTypeAll_d = convertToDeviceVector(AdvTypeAll);
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab divu(
@@ -897,7 +900,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     // Use a temporary MF to hold divergence before redistribution
     constexpr int nGrow_divTmp = 3;
     amrex::MultiFab divTmp(
-      grids[lev], dmap[lev], NUM_SPECIES + 1, nGrow_divTmp, amrex::MFInfo(),
+      grids[lev], dmap[lev], AdvFluxComp::NComp, nGrow_divTmp, amrex::MFInfo(),
       EBFactory(lev));
     divTmp.setVal(0.0);
     if (m_useEBinflow != 0) {
@@ -906,15 +909,15 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
         GetArrOfConstPtrs(fluxes[lev]),
         0, // This will not be used since none of rhoY/rhoH in convective
         getEBState(lev, VELX, AMREX_SPACEDIM, AmrOldTime).get(),
-        getEBState(lev, FIRSTSPEC, NUM_SPECIES + 1, AmrOldTime).get(),
-        NUM_SPECIES + 1, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
+        getEBState(lev, FIRSTSPEC, AdvFluxComp::NComp, AmrOldTime).get(),
+        AdvFluxComp::NComp, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
         fluxes_are_area_weighted);
     } else {
       advFluxDivergence(
         lev, divTmp, 0, divu, GetArrOfConstPtrs(fluxes[lev]), 0,
         GetArrOfConstPtrs(fluxes[lev]),
         0, // This will not be used since none of rhoY/rhoH in convective
-        NUM_SPECIES + 1, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
+        AdvFluxComp::NComp, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
         fluxes_are_area_weighted);
     }
 
@@ -926,8 +929,8 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       FIRSTSPEC, NUM_SPECIES, bcRecSpec_d.dataPtr(), geom[lev]);
 
     redistributeAofS(
-      lev, m_dt, divTmp, NUM_SPECIES, advData->AofS[lev], RHOH, ldata_p->state,
-      RHOH, 1, bcRecRhoH_d.dataPtr(), geom[lev]);
+      lev, m_dt, divTmp, AdvFluxComp::RhoH, advData->AofS[lev], RHOH,
+      ldata_p->state, RHOH, 1, bcRecRhoH_d.dataPtr(), geom[lev]);
 
     EB_set_covered(advData->AofS[lev], 0.0);
 
@@ -957,7 +960,7 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       lev, advData->AofS[lev], FIRSTSPEC, divu, GetArrOfConstPtrs(fluxes[lev]),
       0, GetArrOfConstPtrs(fluxes[lev]),
       0, // This will not be used since none of rhoY/rhoH in convective
-      NUM_SPECIES + 1, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
+      AdvFluxComp::NComp, AdvTypeAll_d.dataPtr(), geom[lev], -1.0,
       fluxes_are_area_weighted);
     // repeat for auxiliaries
     if (m_nAux > 0) {

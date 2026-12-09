@@ -1880,14 +1880,16 @@ PeleLM::evaluateSetup()
 
   // scalar diffusion term
   {
-    amrex::Vector<std::string> var_names(NUM_SPECIES + 2);
+    amrex::Vector<std::string> var_names(DiffComp::NComp);
     for (int n = 0; n < NUM_SPECIES; ++n) {
-      var_names[n] = "D(" + spec_names[n] + ")";
+      var_names[DiffComp::Spec + n] = "D(" + spec_names[n] + ")";
     }
-    var_names[NUM_SPECIES] = "D(RhoH)";
-    var_names[NUM_SPECIES + 1] = "D(Temp)";
+    // These names do not match the DiffComp layout (Temp: Fourier term,
+    // DiffDiff: differential diffusion); kept for existing plotfile readers.
+    var_names[DiffComp::Temp] = "D(RhoH)";
+    var_names[DiffComp::DiffDiff] = "D(Temp)";
     evaluate_lst.add(
-      "diffTerm", amrex::IndexType::TheCellType(), NUM_SPECIES + 2, var_names,
+      "diffTerm", amrex::IndexType::TheCellType(), DiffComp::NComp, var_names,
       the_same_box);
   }
 
@@ -1939,17 +1941,24 @@ PeleLM::evaluateSetup()
       the_same_box);
   }
 
-  // cell-centered transport coefficients
+  // cell-centered transport coefficients, in the diff_cc layout (with the
+  // Soret coefficients when they are computed)
   {
-    amrex::Vector<std::string> var_names(NUM_SPECIES + 2);
+    const int ncomp = TransComp::nComp(m_use_soret != 0);
+    amrex::Vector<std::string> var_names(ncomp);
     for (int n = 0; n < NUM_SPECIES; ++n) {
-      var_names[n] = "rhoD(" + spec_names[n] + ")";
+      var_names[TransComp::RhoD + n] = "rhoD(" + spec_names[n] + ")";
     }
-    var_names[NUM_SPECIES] = "Lambda";
-    var_names[NUM_SPECIES + 1] = "Mu";
+    var_names[TransComp::Lambda] = "Lambda";
+    var_names[TransComp::Mu] = "Mu";
+    if (m_use_soret != 0) {
+      for (int n = 0; n < NUM_SPECIES; ++n) {
+        var_names[TransComp::Soret + n] = "rhoTheta(" + spec_names[n] + ")";
+      }
+    }
     evaluate_lst.add(
-      "transportCC", amrex::IndexType::TheCellType(), NUM_SPECIES + 2,
-      var_names, the_same_box);
+      "transportCC", amrex::IndexType::TheCellType(), ncomp, var_names,
+      the_same_box);
   }
 }
 

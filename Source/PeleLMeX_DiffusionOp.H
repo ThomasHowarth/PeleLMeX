@@ -15,7 +15,22 @@
 #include <AMReX_MLABecLaplacian.H>
 #include <AMReX_MLTensorOp.H>
 
+#include <cstdint>
+#include <string>
+#include <utility>
+
 class PeleLM;
+
+// Which LES turbulent transport coefficient PeleLM::getDiffusivity adds to
+// the molecular face coefficient. Callers state it: the coefficient cannot be
+// told from the component range alone (single-component matrix-solver
+// species solves look like a viscosity request).
+enum class TurbContrib : std::uint8_t {
+  None,      // molecular coefficient only
+  Viscosity, // + mu_t (one component)
+  Thermal,   // + lambda_t (one component)
+  Scalar     // + mu_t / Sc_t on every component (species, auxiliaries)
+};
 
 class DiffusionOp
 {
@@ -38,12 +53,42 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::BCRec> a_bcrec,
     const int ncomp,
     const int isPoissonSolve,
     const amrex::Real dt,
     amrex::Vector<amrex::MultiFab const*> const& a_boundary,
     const std::string& a_label);
+
+#ifdef PELE_USE_PLASMA
+  // Without LES coefficient (TurbContrib::None). Only for Source/Plasma's
+  // callers until its rewrite; other code must state the TurbContrib.
+  void diffuse_scalar(
+    amrex::Vector<amrex::MultiFab*> const& a_phi,
+    const int phi_comp,
+    amrex::Vector<amrex::MultiFab const*> const& a_rhs,
+    const int rhs_comp,
+    amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> const&
+      a_fluxes,
+    const int flux_comp,
+    amrex::Vector<amrex::MultiFab const*> const& a_acoeff,
+    amrex::Vector<amrex::MultiFab const*> const& a_density,
+    amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
+    const int bcoeff_comp,
+    amrex::Vector<amrex::BCRec> a_bcrec,
+    const int ncomp,
+    const int isPoissonSolve,
+    const amrex::Real dt,
+    amrex::Vector<amrex::MultiFab const*> const& a_boundary,
+    const std::string& a_label)
+  {
+    diffuse_scalar(
+      a_phi, phi_comp, a_rhs, rhs_comp, a_fluxes, flux_comp, a_acoeff,
+      a_density, a_bcoeff, bcoeff_comp, TurbContrib::None, std::move(a_bcrec),
+      ncomp, isPoissonSolve, dt, a_boundary, a_label);
+  }
+#endif
 
 #ifdef AMREX_USE_EB
   void diffuse_scalar(
@@ -60,6 +105,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeffEB,
     const int bcoeffEB_comp,
     amrex::Vector<amrex::BCRec> a_bcrec,
@@ -89,6 +135,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::BCRec> a_bcrec,
     const int ncomp,
     const int do_avgDown,
@@ -106,6 +153,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::MultiFab const*> const& a_EBvalue,
     amrex::Vector<amrex::MultiFab const*> const& a_EBbcoeff,
     amrex::Vector<amrex::BCRec> a_bcrec,

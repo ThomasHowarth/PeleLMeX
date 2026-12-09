@@ -52,7 +52,7 @@ PeleLM::computeDifferentialDiffusionTerms(
   AMREX_ASSERT((a_time == AmrOldTime) || (a_time == AmrNewTime));
   if (a_time == AmrOldTime) {
     AMREX_ASSERT(diffData->Dn.size() == finest_level + 1);
-    AMREX_ASSERT(diffData->Dn[0].nComp() >= NUM_SPECIES + 2);
+    AMREX_ASSERT(diffData->Dn[0].nComp() >= DiffComp::NComp);
     if (m_nAux > 0) {
       AMREX_ASSERT(diffData->Dn_aux.size() == finest_level + 1);
       AMREX_ASSERT(diffData->Dn_aux[0].nComp() == m_nAux);
@@ -60,7 +60,7 @@ PeleLM::computeDifferentialDiffusionTerms(
   }
   if (a_time != AmrOldTime) {
     AMREX_ASSERT(diffData->Dnp1.size() == finest_level + 1);
-    AMREX_ASSERT(diffData->Dnp1[0].nComp() >= NUM_SPECIES + 2);
+    AMREX_ASSERT(diffData->Dnp1[0].nComp() >= DiffComp::NComp);
     if (m_nAux > 0) {
       AMREX_ASSERT(diffData->Dnp1_aux.size() == finest_level + 1);
       AMREX_ASSERT(diffData->Dnp1_aux[0].nComp() == m_nAux);
@@ -83,7 +83,7 @@ PeleLM::computeDifferentialDiffusionTerms(
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       fluxes[lev][idim].define(
         amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)), dmap[lev],
-        NUM_SPECIES + 2, nGrow, amrex::MFInfo(), factory);
+        DiffComp::NComp, nGrow, amrex::MFInfo(), factory);
       if (m_nAux > 0) {
         fluxes_aux[lev][idim].define(
           amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)),
@@ -185,19 +185,19 @@ PeleLM::computeDifferentialDiffusionTerms(
     (m_isothermalEB) != 0 ? GetVecOfPtrs(EBfluxes)
                           : amrex::Vector<amrex::MultiFab*>{};
   fluxDivergenceRD(
-    GetVecOfConstPtrs(getTempVect(a_time)), 0, diffTermVec, NUM_SPECIES,
-    GetVecOfArrOfPtrs(fluxes), NUM_SPECIES, EBFluxesVec, 0, 1, intensiveFluxes,
-    bcRecTemp_d.dataPtr(), -1.0, m_dt);
+    GetVecOfConstPtrs(getTempVect(a_time)), 0, diffTermVec, DiffComp::Temp,
+    GetVecOfArrOfPtrs(fluxes), DiffComp::Temp, EBFluxesVec, 0, 1,
+    intensiveFluxes, bcRecTemp_d.dataPtr(), -1.0, m_dt);
 
   auto bcRecRhoH = fetchBCRecArray(RHOH, 1);
   auto bcRecRhoH_d = convertToDeviceVector(bcRecRhoH);
   fluxDivergenceRD(
-    GetVecOfConstPtrs(getRhoHVect(a_time)), 0, diffTermVec, NUM_SPECIES + 1,
-    GetVecOfArrOfPtrs(fluxes), NUM_SPECIES + 1, {}, 0, 1, intensiveFluxes,
+    GetVecOfConstPtrs(getRhoHVect(a_time)), 0, diffTermVec, DiffComp::DiffDiff,
+    GetVecOfArrOfPtrs(fluxes), DiffComp::DiffDiff, {}, 0, 1, intensiveFluxes,
     bcRecRhoH_d.dataPtr(), -1.0, m_dt);
 #else
   fluxDivergence(
-    diffTermVec, 0, GetVecOfArrOfPtrs(fluxes), 0, NUM_SPECIES + 2,
+    diffTermVec, 0, GetVecOfArrOfPtrs(fluxes), 0, DiffComp::NComp,
     intensiveFluxes, -1.0);
   if (m_nAux > 0) {
     fluxDivergence(
@@ -518,7 +518,8 @@ PeleLM::isothermalSpeciesBoundary(
     const amrex::Box& domain = geom[lev].Domain();
     constexpr int doZeroVisc = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec = getDiffusivity(
-      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, ldata_beta_cc, 1);
+      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, ldata_beta_cc,
+      TurbContrib::Scalar);
     scaleFaceDiffusivityMapped(lev, beta_ec);
     // The Wbar flux has no turbulent part (addWbarTerm): its coefficient
     // only differs from beta_ec with LES
@@ -526,7 +527,8 @@ PeleLM::isothermalSpeciesBoundary(
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_wbar_ec;
     if (separate_wbar_coeff) {
       beta_wbar_ec = getDiffusivity(
-        lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, ldata_beta_cc, 0);
+        lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, ldata_beta_cc,
+        TurbContrib::None);
       scaleFaceDiffusivityMapped(lev, beta_wbar_ec);
     }
 
@@ -660,8 +662,8 @@ PeleLM::computeDifferentialDiffusionFluxes(
     ->computeDiffFluxes(
       a_fluxes, 0, GetVecOfConstPtrs(getSpeciesVect(a_time)), 0,
       GetVecOfConstPtrs(getDensityVect(a_time)),
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, bcRecSpec,
-      NUM_SPECIES - NUM_IONS, do_avgDown, {});
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, TurbContrib::Scalar,
+      bcRecSpec, NUM_SPECIES - NUM_IONS, do_avgDown, {});
   // Ions one by one
   for (int n = 0; n < NUM_IONS; ++n) {
     auto bcRecIons = fetchBCRecArray(FIRSTSPEC + NUM_SPECIES - NUM_IONS + n, 1);
@@ -670,7 +672,7 @@ PeleLM::computeDifferentialDiffusionFluxes(
       GetVecOfConstPtrs(getSpeciesVect(a_time)), NUM_SPECIES - NUM_IONS + n,
       GetVecOfConstPtrs(getDensityVect(a_time)),
       GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES - NUM_IONS + n,
-      bcRecIons, 1, do_avgDown, {});
+      TurbContrib::Scalar, bcRecIons, 1, do_avgDown, {});
   }
 #else
   // Get the species diffusion fluxes from the DiffusionOp
@@ -679,15 +681,15 @@ PeleLM::computeDifferentialDiffusionFluxes(
     ->computeDiffFluxes(
       a_fluxes, 0, GetVecOfConstPtrs(getSpeciesVect(a_time)), 0,
       GetVecOfConstPtrs(getDensityVect(a_time)),
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, bcRecSpec, NUM_SPECIES,
-      do_avgDown, GetVecOfConstPtrs(spec_boundary));
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), 0, TurbContrib::Scalar,
+      bcRecSpec, NUM_SPECIES, do_avgDown, GetVecOfConstPtrs(spec_boundary));
 #endif
 
   if (m_nAux > 0) {
     getMCDiffusionOp(m_nAux)->computeDiffFluxes(
       a_auxfluxes, 0, GetVecOfConstPtrs(getAuxVect(a_time)), 0, {},
-      GetVecOfConstPtrs(getAuxDiffusivityVect(a_time)), 0, bcRecAux, m_nAux,
-      do_avgDown, {});
+      GetVecOfConstPtrs(getAuxDiffusivityVect(a_time)), 0, TurbContrib::Scalar,
+      bcRecAux, m_nAux, do_avgDown, {});
   }
 
   // Add the wbar term
@@ -730,21 +732,21 @@ PeleLM::computeDifferentialDiffusionFluxes(
     for (int lev = 0; lev <= finest_level; ++lev) {
       EBdiff.emplace_back(
         grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
-      getEBDiff(lev, a_time, EBdiff[lev], NUM_SPECIES);
+      getEBDiff(lev, a_time, EBdiff[lev], TransComp::Lambda);
     }
     getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, a_EBfluxes, 0,
+      a_fluxes, DiffComp::Temp, a_EBfluxes, 0,
       GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES,
-      GetVecOfConstPtrs(getEBState(TEMP, 1, a_time)), GetVecOfConstPtrs(EBdiff),
-      bcRecTemp, 1, do_avgDown, {});
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), TransComp::Lambda,
+      TurbContrib::Thermal, GetVecOfConstPtrs(getEBState(TEMP, 1, a_time)),
+      GetVecOfConstPtrs(EBdiff), bcRecTemp, 1, do_avgDown, {});
   } else
 #endif
   {
     getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(a_time)), NUM_SPECIES, bcRecTemp, 1,
-      do_avgDown, {});
+      a_fluxes, DiffComp::Temp, GetVecOfConstPtrs(getTempVect(a_time)), 0, {},
+      GetVecOfConstPtrs(getDiffusivityVect(a_time)), TransComp::Lambda,
+      TurbContrib::Thermal, bcRecTemp, 1, do_avgDown, {});
   }
 
   // Differential diffusion term: \sum_k ( h_k * \Flux_k )
@@ -753,7 +755,7 @@ PeleLM::computeDifferentialDiffusionFluxes(
 
   //----------------------------------------------------------------
   // Get fluxes consistent across levels by averaging down all components
-  getDiffusionOp()->avgDownFluxes(a_fluxes, 0, NUM_SPECIES + 2);
+  getDiffusionOp()->avgDownFluxes(a_fluxes, 0, DiffComp::NComp);
   if (m_nAux > 0) {
     getDiffusionOp()->avgDownFluxes(a_auxfluxes, 0, m_nAux);
   }
@@ -882,9 +884,9 @@ PeleLM::addWbarTerm(
 
     // Get edge diffusivity
     constexpr int doZeroVisc = 1;
-    constexpr int addTurbContrib = 0;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec = getDiffusivity(
-      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, *a_beta[lev], addTurbContrib);
+      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, *a_beta[lev],
+      TurbContrib::None);
     // gradWbar below is a Xi-gradient: make the Wbar flux a Xi-space flux
     // like the species fluxes it is added to.
     scaleFaceDiffusivityMapped(lev, beta_ec);
@@ -1016,7 +1018,8 @@ PeleLM::addSoretTerm(
     // Get edge diffusivity
     constexpr int doZeroVisc = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec = getDiffusivity(
-      lev, NUM_SPECIES + 2, NUM_SPECIES, doZeroVisc, bcRecSpec, *a_beta[lev]);
+      lev, TransComp::Soret, NUM_SPECIES, doZeroVisc, bcRecSpec, *a_beta[lev],
+      TurbContrib::None);
     // gradT below is a Xi-gradient: make the Soret flux a Xi-space flux like
     // the species fluxes it is added to.
     scaleFaceDiffusivityMapped(lev, beta_ec);
@@ -1161,9 +1164,8 @@ PeleLM::computeSpeciesEnthalpyFlux(
     //------------------------------------------------------------------------
     // Get the face-centered species enthalpies
     constexpr int doZeroVisc = 0;
-    constexpr int addTurbContrib = 0;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> Enth_ec = getDiffusivity(
-      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, Enth, addTurbContrib);
+      lev, 0, NUM_SPECIES, doZeroVisc, bcRecSpec, Enth, TurbContrib::None);
 
     //------------------------------------------------------------------------
     // Compute \sum_k { \Flux_k * h_k }
@@ -1177,7 +1179,7 @@ PeleLM::computeSpeciesEnthalpyFlux(
         const amrex::Box& ebox = mfi.nodaltilebox(idim);
         auto const& spflux_ar = a_fluxes[lev][idim]->const_array(mfi, 0);
         auto const& enthflux_ar =
-          a_fluxes[lev][idim]->array(mfi, NUM_SPECIES + 1);
+          a_fluxes[lev][idim]->array(mfi, DiffComp::DiffDiff);
         auto const& enth_ar = Enth_ec[idim].const_array(mfi);
         amrex::ParallelFor(
           ebox, [enthflux_ar, spflux_ar,
@@ -1241,7 +1243,7 @@ PeleLM::differentialDiffusionUpdate(
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       fluxes[lev][idim].define(
         amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)), dmap[lev],
-        NUM_SPECIES + 2, nGrow, amrex::MFInfo(), factory);
+        DiffComp::NComp, nGrow, amrex::MFInfo(), factory);
       if (m_nAux > 0) {
         fluxes_aux[lev][idim].define(
           amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)),
@@ -1320,8 +1322,8 @@ PeleLM::differentialDiffusionUpdate(
         getDensityVect(AmrNewTime)), // this is the acoeff of LinOp
       GetVecOfConstPtrs(
         getDensityVect(AmrNewTime)), // this triggers proper scaling by density
-      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, bcRecSpec,
-      NUM_SPECIES - NUM_IONS, 0, m_dt, {}, "Species");
+      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, TurbContrib::Scalar,
+      bcRecSpec, NUM_SPECIES - NUM_IONS, 0, m_dt, {}, "Species");
   // Ions one by one
   for (int n = 0; n < NUM_IONS; ++n) {
     auto bcRecIons = fetchBCRecArray(FIRSTSPEC + NUM_SPECIES - NUM_IONS + n, 1);
@@ -1334,7 +1336,8 @@ PeleLM::differentialDiffusionUpdate(
       GetVecOfConstPtrs(
         getDensityVect(AmrNewTime)), // this triggers proper scaling by density
       GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)),
-      NUM_SPECIES - NUM_IONS + n, bcRecIons, 1, 0, m_dt, {}, "Ion");
+      NUM_SPECIES - NUM_IONS + n, TurbContrib::Scalar, bcRecIons, 1, 0, m_dt,
+      {}, "Ion");
   }
 #else
   // Solve for \widetilda{rhoY^{np1,kp1}}
@@ -1349,8 +1352,9 @@ PeleLM::differentialDiffusionUpdate(
         getDensityVect(AmrNewTime)), // this is the acoeff of LinOp
       GetVecOfConstPtrs(
         getDensityVect(AmrNewTime)), // this triggers proper scaling by density
-      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, bcRecSpec,
-      NUM_SPECIES, 0, m_dt, GetVecOfConstPtrs(spec_boundary), "Species");
+      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), 0, TurbContrib::Scalar,
+      bcRecSpec, NUM_SPECIES, 0, m_dt, GetVecOfConstPtrs(spec_boundary),
+      "Species");
 #endif
   if (m_nAux > 0) {
     // Solve for \widetilde{c^{np1,kp1}}
@@ -1359,7 +1363,7 @@ PeleLM::differentialDiffusionUpdate(
       GetVecOfPtrs(getAuxVect(AmrNewTime)), 0,
       GetVecOfConstPtrs(advData->Forcing_aux), 0, GetVecOfArrOfPtrs(fluxes_aux),
       0, {}, {}, GetVecOfConstPtrs(getAuxDiffusivityVect(AmrNewTime)), 0,
-      bcRecAux, m_nAux, 0, m_dt, {}, "Aux");
+      TurbContrib::Scalar, bcRecAux, m_nAux, 0, m_dt, {}, "Aux");
   }
 
   // Add lagged Wbar term
@@ -1570,22 +1574,23 @@ PeleLM::differentialDiffusionUpdate(
       for (int lev = 0; lev <= finest_level; ++lev) {
         EBdiff.emplace_back(
           grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
-        getEBDiff(lev, AmrNewTime, EBdiff[lev], NUM_SPECIES);
+        getEBDiff(lev, AmrNewTime, EBdiff[lev], TransComp::Lambda);
       }
       getDiffusionOp()->computeDiffFluxes(
-        GetVecOfArrOfPtrs(fluxes), NUM_SPECIES, GetVecOfPtrs(EBfluxes), 0,
+        GetVecOfArrOfPtrs(fluxes), DiffComp::Temp, GetVecOfPtrs(EBfluxes), 0,
         GetVecOfConstPtrs(getTempVect(AmrNewTime)), 0, {},
-        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES,
+        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), TransComp::Lambda,
+        TurbContrib::Thermal,
         GetVecOfConstPtrs(getEBState(TEMP, 1, AmrNewTime)),
         GetVecOfConstPtrs(EBdiff), bcRecTemp, 1, do_avgDown, {});
     } else
 #endif
     {
       getDiffusionOp()->computeDiffFluxes(
-        GetVecOfArrOfPtrs(fluxes), NUM_SPECIES,
+        GetVecOfArrOfPtrs(fluxes), DiffComp::Temp,
         GetVecOfConstPtrs(getTempVect(AmrNewTime)), 0, {},
-        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES,
-        bcRecTemp, 1, do_avgDown, {});
+        GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), TransComp::Lambda,
+        TurbContrib::Thermal, bcRecTemp, 1, do_avgDown, {});
     }
 
     // Differential diffusion term: \sum_k ( h_k * \Flux_k )
@@ -1593,26 +1598,27 @@ PeleLM::differentialDiffusionUpdate(
       GetVecOfArrOfPtrs(fluxes), GetVecOfConstPtrs(getTempVect(AmrNewTime)));
 
     // average_down enthalpy fluxes
-    getDiffusionOp()->avgDownFluxes(GetVecOfArrOfPtrs(fluxes), NUM_SPECIES, 2);
+    getDiffusionOp()->avgDownFluxes(
+      GetVecOfArrOfPtrs(fluxes), DiffComp::Temp, 2);
 
     // Compute diffusion term D^{np1,kp1} of Fourier and DifferentialDiffusion
 #ifdef AMREX_USE_EB
     if (m_isothermalEB != 0) {
       // Do Fourier with EBflux first then differential diffusion
       fluxDivergence(
-        GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, GetVecOfArrOfPtrs(fluxes),
-        NUM_SPECIES, GetVecOfPtrs(EBfluxes), 0, 1, 1, -1.0);
+        GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, GetVecOfArrOfPtrs(fluxes),
+        DiffComp::Temp, GetVecOfPtrs(EBfluxes), 0, 1, 1, -1.0);
       fluxDivergence(
-        GetVecOfPtrs(diffData->Dhat), NUM_SPECIES + 1,
-        GetVecOfArrOfPtrs(fluxes), NUM_SPECIES + 1, 1, 1, -1.0);
+        GetVecOfPtrs(diffData->Dhat), DiffComp::DiffDiff,
+        GetVecOfArrOfPtrs(fluxes), DiffComp::DiffDiff, 1, 1, -1.0);
     } else
 #endif
     {
       fluxDivergence(
-        GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, GetVecOfArrOfPtrs(fluxes),
-        NUM_SPECIES, 2, 1, -1.0);
+        GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, GetVecOfArrOfPtrs(fluxes),
+        DiffComp::Temp, 2, 1, -1.0);
     }
-    unscaleMappedDivergence(GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, 2);
+    unscaleMappedDivergence(GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, 2);
 
     //------------------------------------------------------------------------
     // Recompute RhoH (before deltaT iters: we've updated species at the new
@@ -1693,24 +1699,25 @@ PeleLM::differentialDiffusionUpdate(
             grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
           EBdiff.emplace_back(
             grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
-          getEBDiff(lev, AmrNewTime, EBdiff[lev], NUM_SPECIES);
+          getEBDiff(lev, AmrNewTime, EBdiff[lev], TransComp::Lambda);
           EBvalue[lev].setVal(0.0);
         }
         getDiffusionOp()->diffuse_scalar(
           GetVecOfPtrs(getTempVect(AmrNewTime)), 0, GetVecOfConstPtrs(EBvalue),
-          0, GetVecOfConstPtrs(rhs), 0, GetVecOfArrOfPtrs(fluxes), NUM_SPECIES,
-          GetVecOfConstPtrs(RhoCp), {},
-          GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES,
-          GetVecOfConstPtrs(EBdiff), 0, bcRecTemp, 1, 0, m_dt, {},
-          "Temperature");
+          0, GetVecOfConstPtrs(rhs), 0, GetVecOfArrOfPtrs(fluxes),
+          DiffComp::Temp, GetVecOfConstPtrs(RhoCp), {},
+          GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), TransComp::Lambda,
+          TurbContrib::Thermal, GetVecOfConstPtrs(EBdiff), 0, bcRecTemp, 1, 0,
+          m_dt, {}, "Temperature");
       } else
 #endif
       {
         getDiffusionOp()->diffuse_scalar(
           GetVecOfPtrs(getTempVect(AmrNewTime)), 0, GetVecOfConstPtrs(rhs), 0,
-          GetVecOfArrOfPtrs(fluxes), NUM_SPECIES, GetVecOfConstPtrs(RhoCp), {},
-          GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES,
-          bcRecTemp, 1, 0, m_dt, {}, "Temperature");
+          GetVecOfArrOfPtrs(fluxes), DiffComp::Temp, GetVecOfConstPtrs(RhoCp),
+          {}, GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)),
+          TransComp::Lambda, TurbContrib::Thermal, bcRecTemp, 1, 0, m_dt, {},
+          "Temperature");
       }
 
       // Post deltaT iteration linear solve
@@ -1788,10 +1795,12 @@ PeleLM::deltaTIter_prepare(
        dt = m_dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
         amrex::Array4<amrex::Real const> rhoH_o(state_old_ma[box_no], RHOH);
         amrex::Array4<amrex::Real const> rhoH_n(state_new_ma[box_no], RHOH);
-        amrex::Array4<amrex::Real const> force(force_ma[box_no], NUM_SPECIES);
-        amrex::Array4<amrex::Real const> fourier(dhat_ma[box_no], NUM_SPECIES);
+        amrex::Array4<amrex::Real const> force(
+          force_ma[box_no], ForceComp::RhoH);
+        amrex::Array4<amrex::Real const> fourier(
+          dhat_ma[box_no], DiffComp::Temp);
         amrex::Array4<amrex::Real const> diffDiff(
-          dhat_ma[box_no], NUM_SPECIES + 1);
+          dhat_ma[box_no], DiffComp::DiffDiff);
         // Assemble deltaT RHS
         rhs_ma[box_no](i, j, k) =
           dt * ((rhoH_o(i, j, k) - rhoH_n(i, j, k)) * dtinv + force(i, j, k) +
@@ -1860,21 +1869,21 @@ PeleLM::deltaTIter_update(
     for (int lev = 0; lev <= finest_level; ++lev) {
       EBdiff.emplace_back(
         grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), EBFactory(lev));
-      getEBDiff(lev, AmrNewTime, EBdiff[lev], NUM_SPECIES);
+      getEBDiff(lev, AmrNewTime, EBdiff[lev], TransComp::Lambda);
     }
     getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, a_ebfluxes, 0,
+      a_fluxes, DiffComp::Temp, a_ebfluxes, 0,
       GetVecOfConstPtrs(getTempVect(AmrNewTime)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES,
-      GetVecOfConstPtrs(getEBState(TEMP, 1, AmrNewTime)),
+      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), TransComp::Lambda,
+      TurbContrib::Thermal, GetVecOfConstPtrs(getEBState(TEMP, 1, AmrNewTime)),
       GetVecOfConstPtrs(EBdiff), bcRecTemp, 1, do_avgDown, {});
   } else
 #endif
   {
     getDiffusionOp()->computeDiffFluxes(
-      a_fluxes, NUM_SPECIES, GetVecOfConstPtrs(getTempVect(AmrNewTime)), 0, {},
-      GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), NUM_SPECIES, bcRecTemp,
-      1, do_avgDown, {});
+      a_fluxes, DiffComp::Temp, GetVecOfConstPtrs(getTempVect(AmrNewTime)), 0,
+      {}, GetVecOfConstPtrs(getDiffusivityVect(AmrNewTime)), TransComp::Lambda,
+      TurbContrib::Thermal, bcRecTemp, 1, do_avgDown, {});
   }
 
   // Differential diffusion term: \sum_k ( h_k * \Flux_k )
@@ -1882,26 +1891,26 @@ PeleLM::deltaTIter_update(
     a_fluxes, GetVecOfConstPtrs(getTempVect(AmrNewTime)));
 
   // average_down enthalpy fluxes
-  getDiffusionOp()->avgDownFluxes(a_fluxes, NUM_SPECIES, 2);
+  getDiffusionOp()->avgDownFluxes(a_fluxes, DiffComp::Temp, 2);
 
   // Compute diffusion term D^{np1,kp1} of Fourier and DifferentialDiffusion
 #ifdef AMREX_USE_EB
   if (m_isothermalEB != 0) {
     // Do Fourier with EBflux first then differential diffusion
     fluxDivergence(
-      GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, a_fluxes, NUM_SPECIES,
+      GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, a_fluxes, DiffComp::Temp,
       a_ebfluxes, 0, 1, 1, -1.0);
     fluxDivergence(
-      GetVecOfPtrs(diffData->Dhat), NUM_SPECIES + 1, a_fluxes, NUM_SPECIES + 1,
-      1, 1, -1.0);
+      GetVecOfPtrs(diffData->Dhat), DiffComp::DiffDiff, a_fluxes,
+      DiffComp::DiffDiff, 1, 1, -1.0);
   } else
 #endif
   {
     fluxDivergence(
-      GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, a_fluxes, NUM_SPECIES, 2, 1,
-      -1.0);
+      GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, a_fluxes, DiffComp::Temp, 2,
+      1, -1.0);
   }
-  unscaleMappedDivergence(GetVecOfPtrs(diffData->Dhat), NUM_SPECIES, 2);
+  unscaleMappedDivergence(GetVecOfPtrs(diffData->Dhat), DiffComp::Temp, 2);
 
   //------------------------------------------------------------------------
   // Recompute RhoH
@@ -1966,13 +1975,13 @@ PeleLM::getScalarDiffForce(
        use_wbar = m_use_wbar, use_soret = m_use_soret, dp0dt = m_dp0dt,
        is_closed_ch = m_closed_chamber, nAux = m_nAux, aux_advect_d,
        aux_diffuse_d] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-        amrex::Array4<amrex::Real const> ddn(dn_ma[box_no], NUM_SPECIES + 1);
+        amrex::Array4<amrex::Real const> ddn(dn_ma[box_no], DiffComp::DiffDiff);
         amrex::Array4<amrex::Real const> ddnp1(
-          dnp1_ma[box_no], NUM_SPECIES + 1);
+          dnp1_ma[box_no], DiffComp::DiffDiff);
         amrex::Array4<amrex::Real const> a(a_ma[box_no], FIRSTSPEC);
         amrex::Array4<amrex::Real const> extRhoY(ext_ma[box_no], FIRSTSPEC);
         amrex::Array4<amrex::Real const> extRhoH(ext_ma[box_no], RHOH);
-        amrex::Array4<amrex::Real> fT(f_ma[box_no], NUM_SPECIES);
+        amrex::Array4<amrex::Real> fT(f_ma[box_no], ForceComp::RhoH);
         buildDiffusionForcing(
           i, j, k, dn_ma[box_no], ddn, dnp1_ma[box_no], ddnp1, r_ma[box_no], a,
           dp0dt, is_closed_ch, do_react, f_ma[box_no], fT, dwbar_ma[box_no],

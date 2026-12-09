@@ -82,9 +82,11 @@ PeleLM::calcTurbViscosity(const TimeStamp a_time)
       // this function really just interpolates CCs to FCs in this case
       constexpr int doZeroVisc = 0;
       auto bcRec = fetchBCRecArray(DENSITY, 1);
-      dens_fc =
-        getDiffusivity(lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state);
-      cp_fc = getDiffusivity(lev, 0, 1, doZeroVisc, {bcRec}, cp_cc);
+      dens_fc = getDiffusivity(
+        lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state,
+        TurbContrib::None);
+      cp_fc = getDiffusivity(
+        lev, 0, 1, doZeroVisc, {bcRec}, cp_cc, TurbContrib::None);
     }
 
     // Now we compute the turbulent viscosity at faces
@@ -259,7 +261,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
   const bool do_fixed_Pr = (m_fixed_Pr != 0);
   const bool do_soret = (m_use_soret != 0);
   // pass soret array, or pass mu as dummy (won't do anything)
-  const int soret_idx = do_soret ? 1 : 0;
+  const int soret_comp = do_soret ? TransComp::Soret : TransComp::Mu;
 
   // Transport data pointer
   auto const* ltransparm = trans_parms.device_parm();
@@ -285,7 +287,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
 
     amrex::ParallelFor(
       ldata_p->diff_cc, ldata_p->diff_cc.nGrowVect(),
-      [sma, dma, soret_idx, ltransparm, do_fixed_Le, do_fixed_Pr, do_soret,
+      [sma, dma, soret_comp, ltransparm, do_fixed_Le, do_fixed_Pr, do_soret,
        Le_inv, Pr_inv, leosparm
 #if PELE_USE_PLASMA
        ,
@@ -296,10 +298,10 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
           i, j, k, do_fixed_Le, do_fixed_Pr, do_soret, Le_inv, Pr_inv,
           amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
           amrex::Array4<amrex::Real const>(sma[box_no], TEMP),
-          amrex::Array4<amrex::Real>(dma[box_no], 0),
-          amrex::Array4<amrex::Real>(dma[box_no], NUM_SPECIES + 1 + soret_idx),
-          amrex::Array4<amrex::Real>(dma[box_no], NUM_SPECIES),
-          amrex::Array4<amrex::Real>(dma[box_no], NUM_SPECIES + 1), ltransparm,
+          amrex::Array4<amrex::Real>(dma[box_no], TransComp::RhoD),
+          amrex::Array4<amrex::Real>(dma[box_no], soret_comp),
+          amrex::Array4<amrex::Real>(dma[box_no], TransComp::Lambda),
+          amrex::Array4<amrex::Real>(dma[box_no], TransComp::Mu), ltransparm,
           leosparm);
 #ifdef PELE_USE_PLASMA
         getKappaSp(
@@ -323,7 +325,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
           [diff_aux_arr, diff_arr, inv_sc,
            n] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
             diff_aux_arr[box_no](i, j, k, n) =
-              diff_arr[box_no](i, j, k, NUM_SPECIES + 1) * inv_sc;
+              diff_arr[box_no](i, j, k, TransComp::Mu) * inv_sc;
           });
       } else {
         // Otherwise, assume unity Lewis number
@@ -345,7 +347,8 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
               amrex::Array4<amrex::Real const>(state_arr[box_no], TEMP),
               amrex::Array4<amrex::Real>(cp_arr[box_no]), leosparm);
             diff_aux_arr[box_no](i, j, k, n) =
-              diff_arr[box_no](i, j, k, NUM_SPECIES) / cp_arr[box_no](i, j, k);
+              diff_arr[box_no](i, j, k, TransComp::Lambda) /
+              cp_arr[box_no](i, j, k);
           });
       }
     }
@@ -361,7 +364,7 @@ PeleLM::getDiffusivity(
   const int doZeroVisc,
   amrex::Vector<amrex::BCRec> const& bcrec,
   amrex::MultiFab const& beta_cc,
-  const int addTurbContrib)
+  const TurbContrib a_turb)
 {
   BL_PROFILE("PeleLMeX::getDiffusivity()");
 
@@ -423,15 +426,9 @@ PeleLM::getDiffusivity(
   }
 #endif
 
-  // Add the turbulent component if desired
-  // Use the following relationships to translate from the ncomp and beta_comp
-  // to the component ncomp = NUM_SPECIES, beta_comp = 0           --> SPECIES
-  // DIFFUSIVITY ncomp = 1          , beta_comp = NUM_SPECIES --> THERMAL
-  // CONDUCTIVITY ncomp = 1          , beta_comp = 0           --> VISCOSITY
-  // (auxiliary diffusivities are recognised separately). If
-  // PELE_USE_PLASMA is active, these relationships will not hold and LES is not
-  // supported
-  if ((addTurbContrib != 0) and m_do_les) {
+  // Add the turbulent component requested by the caller (not supported with
+  // PELE_USE_PLASMA: Setup aborts on LES there)
+  if (a_turb != TurbContrib::None and m_do_les) {
 
     // Turbulent viscosity - always in old data except during initialization
     // (not updated because velocity doesn't get updated until end of advance)
@@ -446,39 +443,30 @@ PeleLM::getDiffusivity(
     }
     auto* ldata_p = getLevelDataPtr(lev, tstamp);
 
-    // Auxiliary scalars: identified by their own diffusivity container, as
-    // (ncomp, beta_comp) can coincide with the viscosity or species cases
-    const bool is_aux =
-      (m_nAux > 0) && (&beta_cc == &m_leveldata_old[lev]->diff_aux_cc ||
-                       &beta_cc == &m_leveldata_new[lev]->diff_aux_cc);
-
-    // Identify and add the correct turbulent contribution
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-      if (is_aux) { // Auxiliary diffusivity: mu_t / Sc_t, as for species
+    switch (a_turb) {
+    case TurbContrib::None:
+      break;
+    case TurbContrib::Viscosity:
+    case TurbContrib::Thermal: {
+      AMREX_ALWAYS_ASSERT(ncomp == 1);
+      const auto& turb_fc = (a_turb == TurbContrib::Viscosity)
+                              ? ldata_p->visc_turb_fc
+                              : ldata_p->lambda_turb_fc;
+      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        amrex::MultiFab::Add(beta_ec[idim], turb_fc[idim], 0, 0, 1, 0);
+      }
+      break;
+    }
+    case TurbContrib::Scalar:
+      // mu_t / Sc_t on every component, whatever the component range
+      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         for (int n = 0; n < ncomp; ++n) {
           amrex::MultiFab::Saxpy(
             beta_ec[idim], m_Schmidt_inv, ldata_p->visc_turb_fc[idim], 0, n, 1,
             0);
         }
-      } else if ((ncomp == 1) and (beta_comp == 0)) { // Viscosity
-        amrex::MultiFab::Add(
-          beta_ec[idim], ldata_p->visc_turb_fc[idim], 0, 0, 1, 0);
-      } else if ((ncomp == NUM_SPECIES) and (beta_comp == 0)) { // Species
-                                                                // diffusivity
-        for (int ispec = 0; ispec < NUM_SPECIES; ++ispec) {
-          amrex::MultiFab::Saxpy(
-            beta_ec[idim], m_Schmidt_inv, ldata_p->visc_turb_fc[idim], 0, ispec,
-            1, 0);
-        }
-      } else if ((ncomp == 1) and (beta_comp == NUM_SPECIES)) { // Thermal
-                                                                // conductivity
-        amrex::MultiFab::Add(
-          beta_ec[idim], ldata_p->lambda_turb_fc[idim], 0, 0, 1, 0);
-      } else { // Invalid
-        amrex::Abort(
-          "getDiffusivity(): LES model is on but cannot provide a "
-          "turbulent transport coefficient");
       }
+      break;
     }
   }
 

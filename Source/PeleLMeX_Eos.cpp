@@ -107,12 +107,12 @@ PeleLM::calcDivU(
                             : diffData->Dnp1[lev].const_array(mfi, 0);
       auto const& Fourier =
         (a_time == AmrOldTime)
-          ? diffData->Dn[lev].const_array(mfi, NUM_SPECIES)
-          : diffData->Dnp1[lev].const_array(mfi, NUM_SPECIES);
+          ? diffData->Dn[lev].const_array(mfi, DiffComp::Temp)
+          : diffData->Dnp1[lev].const_array(mfi, DiffComp::Temp);
       auto const& DiffDiff =
         (a_time == AmrOldTime)
-          ? diffData->Dn[lev].const_array(mfi, NUM_SPECIES + 1)
-          : diffData->Dnp1[lev].const_array(mfi, NUM_SPECIES + 1);
+          ? diffData->Dn[lev].const_array(mfi, DiffComp::DiffDiff)
+          : diffData->Dnp1[lev].const_array(mfi, DiffComp::DiffDiff);
       auto const& r =
         ((m_do_react != 0) && (m_skipInstantRR == 0))
           ? RhoYdot.const_array(mfi)

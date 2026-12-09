@@ -1,6 +1,7 @@
 ## Header
 CEXE_headers += PeleLMeX.H
 CEXE_headers += PeleLMeX_Index.H
+CEXE_headers += PeleLMeX_Layouts.H
 CEXE_headers += PeleLMeX_Derive.H
 CEXE_headers += PeleLMeX_K.H
 CEXE_headers += PeleLMeX_BCfill.H
