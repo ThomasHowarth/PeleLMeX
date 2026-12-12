@@ -72,10 +72,11 @@ jobs:
          {"dir": "Exec/Plasma/FlameSheetIons", "args": "DIM=2",
           "run": "./PeleLMeX2d.*.ex flamesheet-ions-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"}]
 
-  # The spray builds the CMake ones do not make (GNUmake, Debug): liquid
-  # properties from PeleMP's correlations, a 67-component fuel, and the
-  # manifold EOS (its table from CMLM). Each runs Validate.py, the single
-  # droplet's driver, for 20 steps with FPE traps.
+  # The single-droplet spray cases (GNUmake, Debug), among them the builds
+  # the CMake ones do not make: liquid properties from PeleMP's correlations
+  # and from GCM, a 67-component fuel, and the manifold EOS (its table from
+  # CMLM). Each runs Validate.py, the case's driver, for 20 steps with FPE
+  # traps.
   GNUmake-Spray:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
@@ -93,6 +94,8 @@ jobs:
       builds: >-
         [{"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=FALSE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, MP properties",
           "run": "~/venv/bin/python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, GCM properties",
+          "run": "~/venv/bin/python Validate.py -c Nomura -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=67 Manifold_Dim=1", "label": "SingleDropEvap, 67-component fuel",
           "run": "~/venv/bin/python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2 USE_MANIFOLD=TRUE", "label": "SingleDropEvap, manifold EOS",
