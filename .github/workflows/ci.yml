@@ -50,19 +50,53 @@ jobs:
       format-dirs: Source Exec
       source-changes: ${{ needs['Detect-Changes'].outputs['has-source-changes'] == 'true' }}
 
-  # The GNUmake build (GNUmakefile, Make.PeleLMeX), which the CMake builds
-  # do not read: FlameSheet in 2D, debug, run for one step.
+  # The GNUmake builds (GNUmakefile, Make.PeleLMeX), which the CMake builds
+  # do not read, in Debug (AMReX's debug checks, NaN-initialised data) and
+  # run for a step or two with FPE traps: the configurations users build
+  # with GNUmake, EB in 3D, soot and radiation, and plasma.
   GNUmake:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
-      label: 'gcc, 2D, debug: build and run'
+      label: 'gcc, debug: build and run'
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
       setup: make -C Exec/RegTests/FlameSheet COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
       builds: >-
         [{"dir": "Exec/RegTests/FlameSheet", "args": "DIM=2 KEEP_BUILDINFO_CPP=TRUE",
-          "run": "./PeleLMeX2d.gnu.DEBUG.drm19.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1"}]
+          "run": "./PeleLMeX2d.*.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/RegTests/EB_PipeFlow", "args": "DIM=3 USE_EB=TRUE",
+          "run": "./PeleLMeX3d.*.ex input.3d-regt amr.max_step=1 amr.n_cell='64 16 16' amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/RegTests/SootRadTest", "args": "DIM=2",
+          "run": "./PeleLMeX2d.*.ex soot-rad-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/Plasma/FlameSheetIons", "args": "DIM=2",
+          "run": "./PeleLMeX2d.*.ex flamesheet-ions-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"}]
+
+  # The spray builds the CMake ones do not make (GNUmake, Debug): liquid
+  # properties from PeleMP's correlations, a 67-component fuel, and the
+  # manifold EOS (its table from CMLM). Each runs Validate.py, the single
+  # droplet's driver, for 20 steps with FPE traps.
+  GNUmake-Spray:
+    needs: [Detect-Changes, Checks]
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    with:
+      label: 'gcc, spray, debug: build and run'
+      name: gnumake-spray
+      make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
+      setup: >-
+        make -C Exec/RegTests/SingleDropEvap COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
+        && python3 -m venv "${HOME}/venv"
+        && "${HOME}/venv/bin/pip" install -q numpy scipy pandas matplotlib
+        && "${HOME}/venv/bin/pip" install -q --src "${HOME}/src"
+        -e "git+https://github.com/NatLabRockies/cmlm.git@v0.0.1#egg=cmlm"
+      builds: >-
+        [{"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=FALSE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, MP properties",
+          "run": "~/venv/bin/python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=67 Manifold_Dim=1", "label": "SingleDropEvap, 67-component fuel",
+          "run": "~/venv/bin/python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+         {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2 USE_MANIFOLD=TRUE", "label": "SingleDropEvap, manifold EOS",
+          "run": "~/venv/bin/python Validate.py -c Daif -m --cmlm_path ~/src/cmlm -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"}]
 
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
   # - Linux, gcc: 2D and 3D, with and without EB, Release, comparing their
@@ -87,7 +121,7 @@ jobs:
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
-      python-packages: pytest pandas
+      python-packages: pytest pandas numpy scipy matplotlib
       configs: >-
         [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true,
           "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2", "ctest_args": "-LE no-ci"},
@@ -129,14 +163,16 @@ jobs:
   # AMReX's checks (PelePhysics' checked preset: ASan, UBSan, assertions,
   # bound checks, NaN-initialised data, floating-point traps), and gcc's
   # line coverage of PeleLMeX's and PelePhysics' Source, by directory in
-  # the job summary (the report is the artifact coverage-coverage-2d).
+  # the job summary (the report is the artifact coverage-coverage-2d). The
+  # coverage run writes the final plot files, as the Release jobs do, so
+  # that the plot and derive code counts.
   # Serial, building only what the tests run.
   Analysis:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
-      python-packages: pytest pandas
+      python-packages: pytest pandas numpy scipy matplotlib
       configs: >-
         [{"name": "checked-2d", "label": "gcc, 2D: sanitizers and AMReX checks", "preset": "checked",
           "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
@@ -147,7 +183,8 @@ jobs:
          {"name": "checked-3d-eb", "label": "gcc, 3D EB: sanitizers and AMReX checks", "preset": "checked",
           "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"}]
+          "build_tests": true, "ctest_args": "-LE no-ci",
+          "cmake_args": "-DPELE_DIM=2 -DPELE_SAVE_GOLDS=ON -DPELE_SAVED_GOLDS_DIRECTORY=${BUILD_DIR}"}]
 
   # The GPU builds (compile-only: the runners have no device) and
   # clang-tidy (PelePhysics' checks, through AMReX's mmclt.py database of
@@ -191,7 +228,7 @@ jobs:
   # pass here. It also fails when Detect-Changes fails, which would otherwise
   # skip every build.
   CI-Status:
-    needs: [Detect-Changes, Checks, GNUmake, Tests, Analysis, Pele-CI]
+    needs: [Detect-Changes, Checks, GNUmake, GNUmake-Spray, Tests, Analysis, Pele-CI]
     if: always()
     runs-on: ubuntu-latest
     # The run's jobs and their annotations, for ci-status to tell a macOS

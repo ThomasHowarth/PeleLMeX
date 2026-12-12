@@ -37,6 +37,7 @@ pele_testing_setup(
   # between box layouts by more than RANKS_TOL. Every name must be in the
   # plot files of each case with the ranks check (covo: no reactions).
   RANKS_IGNORE ${RANKS_IGNORE}
+  NCELL_KEY amr.n_cell
   ORDER_SOURCE fcompare)
 
 # The temporals a case's own test.py reads (CHECKS script)
@@ -137,6 +138,86 @@ function(add_test_mapped_pair NAME EXE_DIR FAC TOL)
   lmex_test_threads(${NAME})
 endfunction()
 
+# Run-time options for the tests registered here that drive their own runs
+# (not pele_add_case's): FPE traps when AMReX is built for them, the unused
+# input abort and the arena settings of PELE_TESTING_RUNTIME_OPTIONS, but not
+# its plot and checkpoint settings, which these runs set themselves.
+function(lmex_run_options out)
+  pele_fpe_options(fpe)
+  list(JOIN fpe " " fpe)
+  set(${out} "${fpe} amrex.abort_on_unused_inputs=1 amrex.the_arena_is_managed=0 amrex.the_arena_init_size=0"
+      PARENT_SCOPE)
+endfunction()
+
+# A test that runs Exec/RegTests/TurbInflow/regtest_checks.sh <STEP> in its
+# own directory (Exec/RegTests/TurbInflow/<NAME>): the turbulence file, and
+# the checks that are more than one run of an input. Those that inject the
+# HIT file get a link to it and need the turbinflow-file fixture.
+function(lmex_add_turbinflow_test NAME STEP)
+  set(ti_src ${CMAKE_SOURCE_DIR}/Exec/RegTests/TurbInflow)
+  set(ti_bin ${CMAKE_BINARY_DIR}/Exec/RegTests/TurbInflow)
+  set(dir ${ti_bin}/${NAME})
+  file(MAKE_DIRECTORY ${dir})
+  lmex_run_options(opts)
+  _pele_fcompare(fcompare)
+  set(env
+    "MPI=${PELE_TESTING_MPI}" "POSTFLAGS=${MPIEXEC_POSTFLAGS}" "OPTS=${opts}"
+    "PYTHON=${PELE_TESTING_PYTHON}" "SRC=${ti_src}"
+    "COVO_SRC=${CMAKE_SOURCE_DIR}/Exec/RegTests/PeriodicCases"
+    "TURBGEN=${CMAKE_SOURCE_DIR}/Submodules/PelePhysics/Support/TurbInflowGenerator")
+  # The executables as arguments, where CI's ctest_targets.py looks for them
+  set(exes ${ti_bin}/${PROJECT_NAME}-TurbInflow
+           ${CMAKE_BINARY_DIR}/Exec/RegTests/PeriodicCases/${PROJECT_NAME}-PeriodicCases
+           $<TARGET_FILE:PeleTurb> ${fcompare})
+  list(JOIN exes " " exes)
+  add_test(NAME ${NAME} COMMAND bash -c "set -o pipefail && ${ti_src}/regtest_checks.sh ${STEP} ${exes} 2>&1 | tee ${NAME}.log")
+  set_tests_properties(${NAME} PROPERTIES
+    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir} ENVIRONMENT "${env}"
+    LABELS "regression" ATTACHED_FILES "${dir}/${NAME}.log")
+  lmex_test_threads(${NAME})
+  if(STEP STREQUAL "file")
+    set_tests_properties(${NAME} PROPERTIES FIXTURES_SETUP turbinflow-file PROCESSORS 1)
+  elseif(NOT STEP STREQUAL "covo")
+    lmex_link_turbfile(${NAME})
+  endif()
+endfunction()
+
+# The HIT turbulence file (turbinflow-file) in a TurbInflow test's directory,
+# where the inputs look for it (TurbFileHIT/TurbTEST)
+function(lmex_link_turbfile NAME)
+  set(ti_bin ${CMAKE_BINARY_DIR}/Exec/RegTests/TurbInflow)
+  file(MAKE_DIRECTORY ${ti_bin}/${NAME})
+  file(CREATE_LINK ${ti_bin}/turbinflow-file/TurbFileHIT ${ti_bin}/${NAME}/TurbFileHIT SYMBOLIC)
+  set_tests_properties(${NAME} PROPERTIES FIXTURES_REQUIRED turbinflow-file)
+endfunction()
+
+# An evaluate-mode case (peleLM.run_mode = evaluate): PeleLMeX's terms on the
+# initial state, written to pltEvaluate, no time stepping. Its plot file is
+# saved and compared as pele_add_case's are, under <EXE_DIR>/<NAME>.
+function(lmex_add_evaluate NAME EXEC_GROUP EXE_DIR INPUT)
+  set(src ${CMAKE_SOURCE_DIR}/Exec/${EXEC_GROUP}/${EXE_DIR})
+  set(dir ${CMAKE_BINARY_DIR}/Exec/${EXEC_GROUP}/${EXE_DIR}/${NAME})
+  set(exe ${CMAKE_BINARY_DIR}/Exec/${EXEC_GROUP}/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
+  file(MAKE_DIRECTORY ${dir})
+  file(GLOB dat "${src}/*.dat")
+  file(COPY ${src}/${INPUT} ${dat} DESTINATION ${dir})
+  lmex_run_options(opts)
+  set(cmd "set -o pipefail && rm -rf pltEvaluate && ${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS} ${INPUT} ${opts} 2>&1 | tee ${NAME}.log")
+  if(PELE_SAVE_GOLDS)
+    file(MAKE_DIRECTORY ${PELE_TESTING_GOLDS_OUT}/${EXE_DIR}/${NAME})
+    string(APPEND cmd " && cp -R pltEvaluate ${PELE_TESTING_GOLDS_OUT}/${EXE_DIR}/${NAME}/")
+  endif()
+  if(PELE_ENABLE_FCOMPARE_FOR_TESTS)
+    _pele_fcompare(fcompare)
+    string(APPEND cmd " && ${PELE_TESTING_MPI} ${fcompare} pltEvaluate ${PELE_TESTING_GOLDS_IN}/${EXE_DIR}/${NAME}/pltEvaluate")
+  endif()
+  add_test(NAME ${NAME} COMMAND bash -c "${cmd}")
+  set_tests_properties(${NAME} PROPERTIES
+    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
+    LABELS "regression" ATTACHED_FILES "${dir}/${NAME}.log")
+  lmex_test_threads(${NAME})
+endfunction()
+
 #=============================================================================
 # Cases
 #
@@ -180,6 +261,9 @@ if(NOT PELE_ENABLE_EB)
     # Interior mesh stretching, with the mapped-mesh AMR interpolation
     pele_add_case(NAME flamesheet-stretch-${PELE_DIM}d EXE_DIR FlameSheet
                   CHECKS bounds conservation DOMAIN open)
+    # Exponential stretching towards the inflow wall
+    pele_add_case(NAME flamesheet-expstretch-${PELE_DIM}d EXE_DIR FlameSheet
+                  CHECKS bounds conservation DOMAIN open)
     add_test_mapped_pair(flamesheet-mapped-${PELE_DIM}d FlameSheet "2,1" 1e-8)
     if(PELE_ENABLE_HYPRE)
       # AMReX's composite solvers (hypre, AlgMG) on a strongly stretched mesh
@@ -193,6 +277,17 @@ if(NOT PELE_ENABLE_EB)
     pele_add_case(NAME hotbubble-amr-${PELE_DIM}d EXE_DIR HotBubble
                   INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt
                   LABELS omp)
+    # Levels added during a run (MakeNewLevelFromCoarse): the AMR case on
+    # two levels to a checkpoint at step 5, then restarted from it with
+    # four allowed, which the regrid at step 5 adds
+    pele_add_case(NAME hotbubble-twolevel-${PELE_DIM}d EXE_DIR HotBubble
+                  INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt
+                  OPTIONS amr.max_level=1 amr.check_file=chk amr.check_int=5)
+    set_tests_properties(hotbubble-twolevel-${PELE_DIM}d PROPERTIES FIXTURES_SETUP hotbubble-chk)
+    pele_add_case(NAME hotbubble-addlevel-${PELE_DIM}d EXE_DIR HotBubble
+                  INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt
+                  OPTIONS amr.restart=${CMAKE_BINARY_DIR}/Exec/RegTests/HotBubble/hotbubble-twolevel-${PELE_DIM}d/chk00005)
+    set_tests_properties(hotbubble-addlevel-${PELE_DIM}d PROPERTIES FIXTURES_REQUIRED hotbubble-chk)
     # Initial data from a plot file, coarsened 2x (peleLM.initDataPlt_coarsen),
     # with a level finer than the plot file's finest
     add_test_initdataplt(hotbubble-initplt-${PELE_DIM}d HotBubble hotbubble-${PELE_DIM}d.inp
@@ -201,6 +296,14 @@ if(NOT PELE_ENABLE_EB)
                   CHECKS bounds conservation)
     pele_add_case(NAME covo-${PELE_DIM}d EXE_DIR PeriodicCases
                   CHECKS bounds conservation restart ranks RESTART_STEP 5 LABELS omp)
+    # Second order in space and time: the inviscid convected vortex at three
+    # resolutions, carried once across the periodic domain (stop_time = 1/50
+    # at the diagonal mean flow 50, 50), so its error is the change from its
+    # initial state; fixed CFL number
+    pele_add_case(NAME covo-order-${PELE_DIM}d EXE_DIR PeriodicCases INPUT covo-${PELE_DIM}d.inp
+                  CHECKS order RESOLUTIONS 32 64 128 ORDER_VARS x_velocity y_velocity
+                  ORDER_EXPECTED 2 ORDER_TOL 0.3
+                  ORDER_OPTIONS amr.stop_time=0.02 amr.max_step=100000 amr.dt_shrink=1)
     # Incompressible, on a stretched mesh. Smoke only: no species or
     # temperature, and a constant density
     pele_add_case(NAME shearlayer-${PELE_DIM}d EXE_DIR PeriodicCases INPUT input.2d_ShearLayer)
@@ -214,6 +317,14 @@ if(NOT PELE_ENABLE_EB)
     if(PELE_ENABLE_PARTICLES)
       pele_add_case(NAME single-drop-evap-gcm-test EXE_DIR SingleDropEvap
                     CHECKS bounds EXTRA_FILES ref_files)
+      # Spray with AMR (fixed grids from two_d_gridfiles): a different rank
+      # count gives the same particles and gas. Not the restart check, which
+      # is exact: a restart reads the particles back in another order, so
+      # their deposition differs at round-off. It plots the fields the rank
+      # check ignores (RANKS_IGNORE), which it needs to find
+      pele_add_case(NAME spray-test-${PELE_DIM}d EXE_DIR SprayTest INPUT input.2d
+                    CHECKS bounds ranks EXTRA_FILES two_d_gridfiles
+                    OPTIONS amr.plot_grad_p=1 "amr.derive_plot_vars=mass_fractions avg_pressure")
     endif()
     # Active control of the inflow velocity, and a boundary patch
     pele_add_case(NAME tripleflame-${PELE_DIM}d EXE_DIR TripleFlame
@@ -239,6 +350,35 @@ if(NOT PELE_ENABLE_EB)
     # Smoke only: incompressible, so no species or temperature (the bounds
     # fields) and a constant density
     pele_add_case(NAME hit-forced-${PELE_DIM}d EXE_DIR HIT OPTIONS ${DERIVE_ALL_INCOMP})
+    # The dodecane_lu mechanism's terms in evaluate mode, the one large
+    # mechanism here
+    lmex_add_evaluate(dodecane-evaluate-${PELE_DIM}d UnitTests DodecaneLu inputs.3d)
+    # Turbulent inflow from a HIT file (PelePhysics' generator), one and two
+    # injections, on other faces and in a box; on a tanh-stretched mesh, also
+    # across a periodic seam
+    lmex_add_turbinflow_test(turbinflow-file file)
+    set(_ti_opts peleLM.num_init_iter=1 "amr.n_cell=32 32 32")
+    foreach(_ti IN ITEMS "turbinflow-${PELE_DIM}d;input.3d" "turbinflow-twoinjs-${PELE_DIM}d;input.3d_twoInjs"
+                         "turbinflow-posx-${PELE_DIM}d;input.3d_posX" "turbinflow-boxloz-${PELE_DIM}d;input.3d_BoxLoZ")
+      list(GET _ti 0 _name)
+      list(GET _ti 1 _input)
+      pele_add_case(NAME ${_name} EXE_DIR TurbInflow INPUT ${_input} CHECKS bounds OPTIONS ${_ti_opts})
+      lmex_link_turbfile(${_name})
+    endforeach()
+    pele_add_case(NAME turbinflow-tanh-${PELE_DIM}d EXE_DIR TurbInflow INPUT input.3d_TanhStretch
+                  CHECKS bounds OPTIONS peleLM.num_init_iter=1)
+    lmex_link_turbfile(turbinflow-tanh-${PELE_DIM}d)
+    # x periodic: the clustering straddles the periodic seam and meets the
+    # inflow face (metric ghost cells at the inflow-layer corners)
+    pele_add_case(NAME turbinflow-tanh-periodic-${PELE_DIM}d EXE_DIR TurbInflow
+                  INPUT input.3d_TanhStretch CHECKS bounds
+                  OPTIONS peleLM.num_init_iter=1 "geometry.is_periodic=1 1 0"
+                          "peleLM.lo_bc=Interior Interior Inflow" "peleLM.hi_bc=Interior Interior Outflow")
+    lmex_link_turbfile(turbinflow-tanh-periodic-${PELE_DIM}d)
+    lmex_add_turbinflow_test(turbinflow-overlap-${PELE_DIM}d overlap)
+    lmex_add_turbinflow_test(turbinflow-constantmap-${PELE_DIM}d constantmap)
+    lmex_add_turbinflow_test(turbinflow-roundtrip-${PELE_DIM}d roundtrip)
+    lmex_add_turbinflow_test(turbinflow-covo-${PELE_DIM}d covo)
   endif()
 else()
   if(PELE_DIM EQUAL 2)
