@@ -93,18 +93,18 @@ jobs:
         make -C Exec/RegTests/SingleDropEvap COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
         && echo "FPE=amrex.signal_handling=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
         && "$(ls -d /opt/hostedtoolcache/Python/3.11.*/x64/bin/python3 | sort -V | tail -1)" -m venv "${HOME}/venv"
-        && "${HOME}/venv/bin/pip" install -q numpy scipy pandas matplotlib
+        && echo "${HOME}/venv/bin" >> "${GITHUB_PATH}"
         && "${HOME}/venv/bin/pip" install -q --src "${HOME}/src"
         -e "git+https://github.com/NatLabRockies/cmlm.git@v0.0.1#egg=cmlm"
       builds: >-
         [{"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=FALSE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, MP properties",
-          "run": "~/venv/bin/python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
+          "run": "python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, GCM properties",
-          "run": "~/venv/bin/python Validate.py -c Nomura -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
+          "run": "python Validate.py -c Nomura -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=67 Manifold_Dim=1", "label": "SingleDropEvap, 67-component fuel",
-          "run": "~/venv/bin/python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
+          "run": "python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2 USE_MANIFOLD=TRUE", "label": "SingleDropEvap, manifold EOS",
-          "run": "~/venv/bin/python Validate.py -c Daif -m --cmlm_path ~/src/cmlm -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"}]
+          "run": "python Validate.py -c Daif -m --cmlm_path ~/src/cmlm -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"}]
 
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
   # - Linux, gcc: 2D and 3D, with and without EB, Release, comparing their
