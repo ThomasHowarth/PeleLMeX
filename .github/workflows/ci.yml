@@ -61,10 +61,11 @@ jobs:
     with:
       label: 'gcc, debug: build and run'
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
-      # FPE: the trap options of every run
+      # FPE: the trap options of every run, signal handling on as the CMake
+      # tests' (an input may turn it off, which leaves the traps unread)
       setup: >-
         make -C Exec/RegTests/FlameSheet COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
-        && echo "FPE=amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
+        && echo "FPE=amrex.signal_handling=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
       builds: >-
         [{"dir": "Exec/RegTests/FlameSheet", "args": "DIM=2 KEEP_BUILDINFO_CPP=TRUE",
           "run": "./PeleLMeX2d.*.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 ${FPE}"},
@@ -79,7 +80,7 @@ jobs:
   # the CMake ones do not make: liquid properties from PeleMP's correlations
   # and from GCM, a 67-component fuel, and the manifold EOS (its table from
   # CMLM). Each runs Validate.py, the case's driver, for 20 steps with FPE
-  # traps.
+  # traps. Python 3.11, from the runner's tool cache: CMLM needs < 3.12.
   GNUmake-Spray:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
@@ -90,8 +91,8 @@ jobs:
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
       setup: >-
         make -C Exec/RegTests/SingleDropEvap COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
-        && echo "FPE=amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
-        && python3 -m venv "${HOME}/venv"
+        && echo "FPE=amrex.signal_handling=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
+        && "$(ls -d /opt/hostedtoolcache/Python/3.11.*/x64/bin/python3 | sort -V | tail -1)" -m venv "${HOME}/venv"
         && "${HOME}/venv/bin/pip" install -q numpy scipy pandas matplotlib
         && "${HOME}/venv/bin/pip" install -q --src "${HOME}/src"
         -e "git+https://github.com/NatLabRockies/cmlm.git@v0.0.1#egg=cmlm"
