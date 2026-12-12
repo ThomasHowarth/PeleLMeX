@@ -61,21 +61,23 @@ list(JOIN _derive_incomp " " _derive_incomp)
 set(DERIVE_ALL "amr.derive_plot_vars=${_derive_lowmach}")
 set(DERIVE_ALL_INCOMP "amr.derive_plot_vars=turbforces ${_derive_incomp}")
 
-# Threads for a test registered here with add_test, as pele_add_case gives
-# its own: in an OpenMP CPU build with PELE_OMP_THREADS (PelePhysics'
-# testing support), PELE_OMP_THREADS threads on each of the PELE_NP ranks,
-# ctest counting them all, and no binding of the ranks to cores (Open MPI
-# 4: OMPI_MCA_, 5: PRTE_MCA_). Nothing otherwise.
-function(lmex_test_threads NAME)
-  if(PELE_ENABLE_OPENMP AND PELE_OMP_THREADS
-     AND NOT (PELE_ENABLE_CUDA OR PELE_ENABLE_HIP OR PELE_ENABLE_SYCL))
-    math(EXPR procs "${PELE_NP} * ${PELE_OMP_THREADS}")
-    set_tests_properties(${NAME} PROPERTIES PROCESSORS ${procs})
-    set_property(TEST ${NAME} APPEND PROPERTY ENVIRONMENT_MODIFICATION
-                 OMP_NUM_THREADS=set:${PELE_OMP_THREADS}
-                 OMPI_MCA_hwloc_base_binding_policy=set:none
-                 PRTE_MCA_hwloc_default_binding_policy=set:none)
-  endif()
+# Label long: the tests of a few minutes, which CI's sanitizer legs skip
+# (they reach no code the shorter ones do not).
+
+# Run-time options for the tests registered here that drive their own runs:
+# PELE_TESTING_RUNTIME_OPTIONS (plot and checkpoint files off, which a run
+# turns on after them) and FPE traps when AMReX is built for them
+function(lmex_run_options out)
+  pele_fpe_options(fpe)
+  list(JOIN fpe " " fpe)
+  list(JOIN PELE_TESTING_RUNTIME_OPTIONS " " opts)
+  set(${out} "${opts} ${fpe}" PARENT_SCOPE)
+endfunction()
+
+# Registers a test of its own command as the harness does pele_add_case's
+# (threads, sanitizer options), in dir, on PELE_NP ranks
+function(lmex_register NAME CMD DIR LABELS LOGS)
+  _pele_register(${NAME} "${CMD}" ${DIR} ${PELE_NP} "${LABELS}" "${LOGS}" 18000 "" FALSE FALSE)
 endfunction()
 
 # Mesh-mapping round-off equivalence: run <NAME>.inp (a ConstantMap run with
@@ -97,16 +99,12 @@ function(add_test_initdataplt NAME EXE_DIR INPUT NCELL SRC_MAXLEV MAXLEV)
   set(dir ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${NAME}-source)
   set(exe ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
   file(MAKE_DIRECTORY ${dir})
-  pele_fpe_options(fpe)
-  list(JOIN fpe " " fpe)
-  list(JOIN PELE_TESTING_RUNTIME_OPTIONS " " opts)
-  set(opts "${opts} ${fpe} amr.max_step=2 amr.plot_int=2 amr.plot_file=pltsrc amr.max_level=${SRC_MAXLEV}")
-  add_test(NAME ${NAME}-source COMMAND bash -c "set -o pipefail && rm -rf pltsrc* \
-&& ${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS} ${src}/${INPUT} ${opts} 2>&1 | tee ${NAME}-source.log")
-  set_tests_properties(${NAME}-source PROPERTIES
-    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
-    LABELS "regression" FIXTURES_SETUP ${NAME} ATTACHED_FILES "${dir}/${NAME}-source.log")
-  lmex_test_threads(${NAME}-source)
+  lmex_run_options(opts)
+  set(opts "${opts} amr.max_step=2 amr.plot_int=2 amr.plot_file=pltsrc amr.max_level=${SRC_MAXLEV}")
+  lmex_register(${NAME}-source "set -o pipefail && rm -rf pltsrc* \
+&& ${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS} ${src}/${INPUT} ${opts} 2>&1 | tee ${NAME}-source.log"
+    ${dir} regression ${dir}/${NAME}-source.log)
+  set_tests_properties(${NAME}-source PROPERTIES FIXTURES_SETUP ${NAME})
   pele_add_case(NAME ${NAME} EXE_DIR ${EXE_DIR} INPUT ${INPUT} CHECKS bounds
                 OPTIONS amr.initDataPlt=${dir}/pltsrc00002 peleLM.initDataPlt_coarsen=1
                         "amr.n_cell=${NCELL}" amr.max_level=${MAXLEV})
@@ -119,34 +117,19 @@ function(add_test_mapped_pair NAME EXE_DIR FAC TOL)
   set(exe ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
   set(compare ${CMAKE_SOURCE_DIR}/Exec/RegTests/MeshMappingConvergence/compare_plotfiles.py)
   file(MAKE_DIRECTORY ${dir})
-  file(GLOB dat "${src}/*.dat")
-  file(COPY ${src}/${NAME}.inp ${src}/${NAME}_ref.inp ${dat} DESTINATION ${dir})
-  pele_fpe_options(fpe)
-  list(JOIN fpe " " fpe)
-  list(JOIN PELE_TESTING_RUNTIME_OPTIONS " " opts)
+  file(GLOB dat RELATIVE ${src} "${src}/*.dat")
+  foreach(f IN ITEMS ${NAME}.inp ${NAME}_ref.inp ${dat})
+    _pele_link(${src}/${f} ${dir}/${f})
+  endforeach()
+  lmex_run_options(opts)
   # The inputs fix max_step and plot_int: these come after, and win.
-  set(opts "${opts} ${fpe} amr.max_step=5 amr.plot_int=5 amr.check_int=-1")
+  set(opts "${opts} amr.max_step=5 amr.plot_int=5")
   set(run "${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS}")
-  add_test(NAME ${NAME} COMMAND bash -c "set -o pipefail && rm -rf pltref* pltmap* \
+  lmex_register(${NAME} "set -o pipefail && rm -rf pltref* pltmap* \
 && ${run} ${NAME}_ref.inp ${opts} amr.plot_file=pltref 2>&1 | tee ${NAME}.ref.log \
 && ${run} ${NAME}.inp ${opts} amr.plot_file=pltmap 2>&1 | tee ${NAME}.log \
-&& ${PELE_TESTING_PYTHON} ${compare} pltref00005 pltmap00005 --fac ${FAC} --tol ${TOL}")
-  set_tests_properties(${NAME} PROPERTIES
-    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
-    LABELS "regression;verification"
-    ATTACHED_FILES "${dir}/${NAME}.ref.log;${dir}/${NAME}.log")
-  lmex_test_threads(${NAME})
-endfunction()
-
-# Run-time options for the tests registered here that drive their own runs
-# (not pele_add_case's): FPE traps when AMReX is built for them, the unused
-# input abort and the arena settings of PELE_TESTING_RUNTIME_OPTIONS, but not
-# its plot and checkpoint settings, which these runs set themselves.
-function(lmex_run_options out)
-  pele_fpe_options(fpe)
-  list(JOIN fpe " " fpe)
-  set(${out} "${fpe} amrex.abort_on_unused_inputs=1 amrex.the_arena_is_managed=0 amrex.the_arena_init_size=0"
-      PARENT_SCOPE)
+&& ${PELE_TESTING_PYTHON} ${compare} pltref00005 pltmap00005 --fac ${FAC} --tol ${TOL}"
+    ${dir} "regression;verification" "${dir}/${NAME}.ref.log;${dir}/${NAME}.log")
 endfunction()
 
 # A test that runs Exec/RegTests/TurbInflow/regtest_checks.sh <STEP> in its
@@ -170,11 +153,9 @@ function(lmex_add_turbinflow_test NAME STEP)
            ${CMAKE_BINARY_DIR}/Exec/RegTests/PeriodicCases/${PROJECT_NAME}-PeriodicCases
            $<TARGET_FILE:PeleTurb> ${fcompare})
   list(JOIN exes " " exes)
-  add_test(NAME ${NAME} COMMAND bash -c "set -o pipefail && ${ti_src}/regtest_checks.sh ${STEP} ${exes} 2>&1 | tee ${NAME}.log")
-  set_tests_properties(${NAME} PROPERTIES
-    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir} ENVIRONMENT "${env}"
-    LABELS "regression" ATTACHED_FILES "${dir}/${NAME}.log")
-  lmex_test_threads(${NAME})
+  lmex_register(${NAME} "set -o pipefail && ${ti_src}/regtest_checks.sh ${STEP} ${exes} 2>&1 | tee ${NAME}.log"
+    ${dir} regression ${dir}/${NAME}.log)
+  set_tests_properties(${NAME} PROPERTIES ENVIRONMENT "${env}")
   if(STEP STREQUAL "file")
     set_tests_properties(${NAME} PROPERTIES FIXTURES_SETUP turbinflow-file PROCESSORS 1)
   elseif(NOT STEP STREQUAL "covo")
@@ -186,9 +167,16 @@ endfunction()
 # where the inputs look for it (TurbFileHIT/TurbTEST)
 function(lmex_link_turbfile NAME)
   set(ti_bin ${CMAKE_BINARY_DIR}/Exec/RegTests/TurbInflow)
-  file(MAKE_DIRECTORY ${ti_bin}/${NAME})
-  file(CREATE_LINK ${ti_bin}/turbinflow-file/TurbFileHIT ${ti_bin}/${NAME}/TurbFileHIT SYMBOLIC)
+  _pele_link(${ti_bin}/turbinflow-file/TurbFileHIT ${ti_bin}/${NAME}/TurbFileHIT)
   set_tests_properties(${NAME} PROPERTIES FIXTURES_REQUIRED turbinflow-file)
+endfunction()
+
+# A TurbInflow case injecting the HIT file: one initial iteration, the
+# bounds check, and ARGN as further options
+function(lmex_add_turbinflow_case NAME INPUT)
+  pele_add_case(NAME ${NAME} EXE_DIR TurbInflow INPUT ${INPUT} CHECKS bounds
+                OPTIONS peleLM.num_init_iter=1 ${ARGN})
+  lmex_link_turbfile(${NAME})
 endfunction()
 
 # An evaluate-mode case (peleLM.run_mode = evaluate): PeleLMeX's terms on the
@@ -199,8 +187,10 @@ function(lmex_add_evaluate NAME EXEC_GROUP EXE_DIR INPUT)
   set(dir ${CMAKE_BINARY_DIR}/Exec/${EXEC_GROUP}/${EXE_DIR}/${NAME})
   set(exe ${CMAKE_BINARY_DIR}/Exec/${EXEC_GROUP}/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
   file(MAKE_DIRECTORY ${dir})
-  file(GLOB dat "${src}/*.dat")
-  file(COPY ${src}/${INPUT} ${dat} DESTINATION ${dir})
+  file(GLOB dat RELATIVE ${src} "${src}/*.dat")
+  foreach(f IN ITEMS ${INPUT} ${dat})
+    _pele_link(${src}/${f} ${dir}/${f})
+  endforeach()
   lmex_run_options(opts)
   set(cmd "set -o pipefail && rm -rf pltEvaluate && ${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS} ${INPUT} ${opts} 2>&1 | tee ${NAME}.log")
   if(PELE_SAVE_GOLDS)
@@ -209,13 +199,13 @@ function(lmex_add_evaluate NAME EXEC_GROUP EXE_DIR INPUT)
   endif()
   if(PELE_ENABLE_FCOMPARE_FOR_TESTS)
     _pele_fcompare(fcompare)
-    string(APPEND cmd " && ${PELE_TESTING_MPI} ${fcompare} pltEvaluate ${PELE_TESTING_GOLDS_IN}/${EXE_DIR}/${NAME}/pltEvaluate")
+    set(tol "")
+    if(PELE_ENABLE_CUDA)  # as pele_add_case
+      set(tol "-r 1e-12 --abs_tol 1.0e-12")
+    endif()
+    string(APPEND cmd " && ${PELE_TESTING_MPI} ${fcompare} ${tol} pltEvaluate ${PELE_TESTING_GOLDS_IN}/${EXE_DIR}/${NAME}/pltEvaluate")
   endif()
-  add_test(NAME ${NAME} COMMAND bash -c "${cmd}")
-  set_tests_properties(${NAME} PROPERTIES
-    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
-    LABELS "regression" ATTACHED_FILES "${dir}/${NAME}.log")
-  lmex_test_threads(${NAME})
+  lmex_register(${NAME} "${cmd}" ${dir} regression ${dir}/${NAME}.log)
 endfunction()
 
 #=============================================================================
@@ -303,7 +293,8 @@ if(NOT PELE_ENABLE_EB)
     pele_add_case(NAME covo-order-${PELE_DIM}d EXE_DIR PeriodicCases INPUT covo-${PELE_DIM}d.inp
                   CHECKS order RESOLUTIONS 32 64 128 ORDER_VARS x_velocity y_velocity
                   ORDER_EXPECTED 2 ORDER_TOL 0.3
-                  ORDER_OPTIONS amr.stop_time=0.02 amr.max_step=100000 amr.dt_shrink=1)
+                  ORDER_OPTIONS amr.stop_time=0.02 amr.max_step=100000 amr.dt_shrink=1
+                  LABELS long)
     # Incompressible, on a stretched mesh. Smoke only: no species or
     # temperature, and a constant density
     pele_add_case(NAME shearlayer-${PELE_DIM}d EXE_DIR PeriodicCases INPUT input.2d_ShearLayer)
@@ -351,34 +342,31 @@ if(NOT PELE_ENABLE_EB)
     # fields) and a constant density
     pele_add_case(NAME hit-forced-${PELE_DIM}d EXE_DIR HIT OPTIONS ${DERIVE_ALL_INCOMP})
     # The dodecane_lu mechanism's terms in evaluate mode, the one large
-    # mechanism here
-    lmex_add_evaluate(dodecane-evaluate-${PELE_DIM}d UnitTests DodecaneLu inputs.3d)
-    # Turbulent inflow from a HIT file (PelePhysics' generator), one and two
-    # injections, on other faces and in a box; on a tanh-stretched mesh, also
-    # across a periodic seam
-    lmex_add_turbinflow_test(turbinflow-file file)
-    set(_ti_opts peleLM.num_init_iter=1 "amr.n_cell=32 32 32")
-    foreach(_ti IN ITEMS "turbinflow-${PELE_DIM}d;input.3d" "turbinflow-twoinjs-${PELE_DIM}d;input.3d_twoInjs"
-                         "turbinflow-posx-${PELE_DIM}d;input.3d_posX" "turbinflow-boxloz-${PELE_DIM}d;input.3d_BoxLoZ")
-      list(GET _ti 0 _name)
-      list(GET _ti 1 _input)
-      pele_add_case(NAME ${_name} EXE_DIR TurbInflow INPUT ${_input} CHECKS bounds OPTIONS ${_ti_opts})
-      lmex_link_turbfile(${_name})
-    endforeach()
-    pele_add_case(NAME turbinflow-tanh-${PELE_DIM}d EXE_DIR TurbInflow INPUT input.3d_TanhStretch
-                  CHECKS bounds OPTIONS peleLM.num_init_iter=1)
-    lmex_link_turbfile(turbinflow-tanh-${PELE_DIM}d)
-    # x periodic: the clustering straddles the periodic seam and meets the
-    # inflow face (metric ghost cells at the inflow-layer corners)
-    pele_add_case(NAME turbinflow-tanh-periodic-${PELE_DIM}d EXE_DIR TurbInflow
-                  INPUT input.3d_TanhStretch CHECKS bounds
-                  OPTIONS peleLM.num_init_iter=1 "geometry.is_periodic=1 1 0"
-                          "peleLM.lo_bc=Interior Interior Inflow" "peleLM.hi_bc=Interior Interior Outflow")
-    lmex_link_turbfile(turbinflow-tanh-periodic-${PELE_DIM}d)
-    lmex_add_turbinflow_test(turbinflow-overlap-${PELE_DIM}d overlap)
-    lmex_add_turbinflow_test(turbinflow-constantmap-${PELE_DIM}d constantmap)
-    lmex_add_turbinflow_test(turbinflow-roundtrip-${PELE_DIM}d roundtrip)
-    lmex_add_turbinflow_test(turbinflow-covo-${PELE_DIM}d covo)
+    # mechanism here (not built for GPUs)
+    if(TARGET ${PROJECT_NAME}-DodecaneLu)
+      lmex_add_evaluate(dodecane-evaluate-${PELE_DIM}d UnitTests DodecaneLu inputs.3d)
+    endif()
+    if(TARGET PeleTurb)
+      # Turbulent inflow from a HIT file (PelePhysics' generator), one and two
+      # injections, on other faces and in a box; on a tanh-stretched mesh, also
+      # across a periodic seam. PeleTurb, its generator, is not built for GPUs.
+      lmex_add_turbinflow_test(turbinflow-file file)
+      lmex_add_turbinflow_case(turbinflow-${PELE_DIM}d input.3d "amr.n_cell=32 32 32")
+      lmex_add_turbinflow_case(turbinflow-twoinjs-${PELE_DIM}d input.3d_twoInjs "amr.n_cell=32 32 32")
+      lmex_add_turbinflow_case(turbinflow-posx-${PELE_DIM}d input.3d_posX "amr.n_cell=32 32 32")
+      lmex_add_turbinflow_case(turbinflow-boxloz-${PELE_DIM}d input.3d_BoxLoZ "amr.n_cell=32 32 32")
+      lmex_add_turbinflow_case(turbinflow-tanh-${PELE_DIM}d input.3d_TanhStretch)
+      # x periodic: the clustering straddles the periodic seam and meets the
+      # inflow face (metric ghost cells at the inflow-layer corners)
+      lmex_add_turbinflow_case(turbinflow-tanh-periodic-${PELE_DIM}d input.3d_TanhStretch
+        "geometry.is_periodic=1 1 0" "peleLM.lo_bc=Interior Interior Inflow"
+        "peleLM.hi_bc=Interior Interior Outflow")
+      lmex_add_turbinflow_test(turbinflow-overlap-${PELE_DIM}d overlap)
+      lmex_add_turbinflow_test(turbinflow-constantmap-${PELE_DIM}d constantmap)
+      lmex_add_turbinflow_test(turbinflow-roundtrip-${PELE_DIM}d roundtrip)
+      lmex_add_turbinflow_test(turbinflow-covo-${PELE_DIM}d covo)
+      set_property(TEST turbinflow-covo-${PELE_DIM}d APPEND PROPERTY LABELS long)
+    endif()
   endif()
 else()
   if(PELE_DIM EQUAL 2)

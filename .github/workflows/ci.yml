@@ -61,16 +61,19 @@ jobs:
     with:
       label: 'gcc, debug: build and run'
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
-      setup: make -C Exec/RegTests/FlameSheet COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
+      # FPE: the trap options of every run
+      setup: >-
+        make -C Exec/RegTests/FlameSheet COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
+        && echo "FPE=amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
       builds: >-
         [{"dir": "Exec/RegTests/FlameSheet", "args": "DIM=2 KEEP_BUILDINFO_CPP=TRUE",
-          "run": "./PeleLMeX2d.*.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "./PeleLMeX2d.*.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 ${FPE}"},
          {"dir": "Exec/RegTests/EB_PipeFlow", "args": "DIM=3 USE_EB=TRUE",
-          "run": "./PeleLMeX3d.*.ex input.3d-regt amr.max_step=1 amr.n_cell='64 16 16' amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "./PeleLMeX3d.*.ex input.3d-regt amr.max_step=1 amr.n_cell='64 16 16' amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 ${FPE}"},
          {"dir": "Exec/RegTests/SootRadTest", "args": "DIM=2",
-          "run": "./PeleLMeX2d.*.ex soot-rad-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "./PeleLMeX2d.*.ex soot-rad-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 ${FPE}"},
          {"dir": "Exec/Plasma/FlameSheetIons", "args": "DIM=2",
-          "run": "./PeleLMeX2d.*.ex flamesheet-ions-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"}]
+          "run": "./PeleLMeX2d.*.ex flamesheet-ions-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 ${FPE}"}]
 
   # The single-droplet spray cases (GNUmake, Debug), among them the builds
   # the CMake ones do not make: liquid properties from PeleMP's correlations
@@ -87,19 +90,20 @@ jobs:
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
       setup: >-
         make -C Exec/RegTests/SingleDropEvap COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
+        && echo "FPE=amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1" >> "${GITHUB_ENV}"
         && python3 -m venv "${HOME}/venv"
         && "${HOME}/venv/bin/pip" install -q numpy scipy pandas matplotlib
         && "${HOME}/venv/bin/pip" install -q --src "${HOME}/src"
         -e "git+https://github.com/NatLabRockies/cmlm.git@v0.0.1#egg=cmlm"
       builds: >-
         [{"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=FALSE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, MP properties",
-          "run": "~/venv/bin/python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "~/venv/bin/python Validate.py -c WongLin -l mp -p Antoine -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2", "label": "SingleDropEvap, GCM properties",
-          "run": "~/venv/bin/python Validate.py -c Nomura -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "~/venv/bin/python Validate.py -c Nomura -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=67 Manifold_Dim=1", "label": "SingleDropEvap, 67-component fuel",
-          "run": "~/venv/bin/python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"},
+          "run": "~/venv/bin/python Validate.py -c RungeJP8 -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"},
          {"dir": "Exec/RegTests/SingleDropEvap", "args": "SPRAY_GCM=TRUE SPRAY_FUEL_NUM=2 USE_MANIFOLD=TRUE", "label": "SingleDropEvap, manifold EOS",
-          "run": "~/venv/bin/python Validate.py -c Daif -m --cmlm_path ~/src/cmlm -n 1 -r amr.max_step=20 amr.plot_int=5 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1"}]
+          "run": "~/venv/bin/python Validate.py -c Daif -m --cmlm_path ~/src/cmlm -n 1 -r amr.max_step=20 amr.plot_int=5 ${FPE}"}]
 
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
   # - Linux, gcc: 2D and 3D, with and without EB, Release, comparing their
@@ -125,17 +129,19 @@ jobs:
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       python-packages: pytest pandas numpy scipy matplotlib
+      # AMReX's assertions in every leg (the build-only ones too, harmless)
+      cmake-args: -DAMReX_ASSERTIONS=ON
       configs: >-
         [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true,
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
          {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "reference": true,
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "3d", "label": "gcc, 3D", "mpi": true, "reference": true,
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
          {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true,
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "2d-omp", "label": "gcc, 2D, MPI and OpenMP", "mpi": true,
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
           "ctest_args": "-L omp -LE no-ci"},
          {"name": "macos-2d", "label": "macOS, 2D: build only", "os": "macos-latest", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=2"},
@@ -148,11 +154,11 @@ jobs:
          {"name": "hypre", "label": "gcc, 2D, hypre", "mpi": true,
           "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
           "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
          {"name": "hypre-eb", "label": "gcc, 2D EB, hypre", "mpi": true,
           "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
           "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
-          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
          {"name": "single-2d", "label": "gcc, 2D, single: build only", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"},
          {"name": "single-2d-eb", "label": "gcc, 2D EB, single: build only", "mpi": true, "build_only": true,
@@ -169,6 +175,8 @@ jobs:
   # the job summary (the report is the artifact coverage-coverage-2d). The
   # coverage run writes the final plot files, as the Release jobs do, so
   # that the plot and derive code counts.
+  # The sanitizer legs skip the tests labelled long (minutes of time
+  # stepping, no code the others miss), which the Release legs run.
   # Serial, building only what the tests run.
   Analysis:
     needs: [Detect-Changes, Checks]
@@ -178,13 +186,13 @@ jobs:
       python-packages: pytest pandas numpy scipy matplotlib
       configs: >-
         [{"name": "checked-2d", "label": "gcc, 2D: sanitizers and AMReX checks", "preset": "checked",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+          "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci|long"},
          {"name": "checked-2d-eb", "label": "gcc, 2D EB: sanitizers and AMReX checks", "preset": "checked",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "build_tests": true, "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
          {"name": "checked-3d", "label": "gcc, 3D: sanitizers and AMReX checks", "preset": "checked",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+          "build_tests": true, "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci|long"},
          {"name": "checked-3d-eb", "label": "gcc, 3D EB: sanitizers and AMReX checks", "preset": "checked",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
          {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
           "build_tests": true, "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=2 -DPELE_SAVE_GOLDS=ON -DPELE_SAVED_GOLDS_DIRECTORY=${BUILD_DIR}"}]
