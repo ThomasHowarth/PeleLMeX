@@ -178,7 +178,9 @@ jobs:
   # that the plot and derive code counts.
   # The sanitizer legs skip the tests labelled long (minutes of time
   # stepping, no code the others miss), which the Release legs run.
-  # Serial, building only what the tests run.
+  # Serial, building only what the tests run. The 3D EB leg compiles with
+  # 2 jobs: with 4, the sanitized, -g build of AMReX's EB code ran the
+  # runner out of memory, which shut it down.
   Analysis:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
@@ -193,7 +195,7 @@ jobs:
          {"name": "checked-3d", "label": "gcc, 3D: sanitizers and AMReX checks", "preset": "checked",
           "build_tests": true, "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci|long"},
          {"name": "checked-3d-eb", "label": "gcc, 3D EB: sanitizers and AMReX checks", "preset": "checked",
-          "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
+          "setup": "echo NPROCS=2 >> \"${GITHUB_ENV}\"", "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
          {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
           "build_tests": true, "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=2 -DPELE_SAVE_GOLDS=ON -DPELE_SAVED_GOLDS_DIRECTORY=${BUILD_DIR}"}]
