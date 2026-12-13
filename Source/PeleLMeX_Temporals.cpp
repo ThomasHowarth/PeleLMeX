@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <PeleLMeX.H>
 #include <PeleLMeX_BPatch.H>
 #include <AMReX_REAL.H>

@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <PeleLMeX.H>
 #ifdef AMREX_MEM_PROFILING
 #include <AMReX_MemProfiler.H>
@@ -293,18 +294,7 @@ PeleLM::Advance(const int is_initIter)
   //----------------------------------------------------------------
   // Post advance steps ProblemSpecificFunctions
   BL_PROFILE_VAR("ProblemSpecificFunctions::postAdvance()", PLM_POSTADV);
-
-  // Collect state MultiFabs and geometries for all levels
-  amrex::Vector<amrex::MultiFab*> state_mf(finest_level + 1);
-  amrex::Vector<const amrex::Geometry*> geom_vec(finest_level + 1);
-  for (int lev = 0; lev <= finest_level; ++lev) {
-    auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
-    state_mf[lev] = &(ldata_p->state);
-    geom_vec[lev] = &(geom[lev]);
-  }
-  ProblemSpecificFunctions::postAdvance(
-    m_cur_time + m_dt, m_dt, finest_level, state_mf, geom_vec, *prob_parm,
-    prob_parm_d);
+  problemPostAdvance();
 
   BL_PROFILE_VAR_STOP(PLM_POSTADV);
 }

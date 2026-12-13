@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <PeleLMeX.H>
 #include <AMReX_PlotFileUtil.H>
 #include <AMReX_VisMF.H>
@@ -1553,8 +1554,7 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   // If m_do_patch_flow_variables is set as true, call user-defined function to
   // patch flow variables
   if (m_do_patch_flow_variables) {
-    ProblemSpecificFunctions::patchFlowVariables(
-      geom[a_lev], *prob_parm, ldata_p->state);
+    problemPatchFlowVariables(a_lev, ldata_p->state);
   }
 
   // Enforce rho and rhoH consistent with temperature and mixture
@@ -1562,7 +1562,7 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   // sum of Ys = 1 -> use N2 in the following if N2 is present
   auto const& state_ma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
-  const amrex::Real P_cgs = m2c::P(prob_parm->P_mean);
+  const amrex::Real P_cgs = m2c::P(probParmPMean());
 
   amrex::ParallelFor(
     ldata_p->state, [state_ma, P_cgs, eosparm = leosparm] AMREX_GPU_DEVICE(

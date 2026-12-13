@@ -381,9 +381,10 @@ addLorentzForce(
 #endif
 }
 
-AMREX_GPU_HOST_DEVICE
-AMREX_FORCE_INLINE
-void
+// A template on the case's ProbParm, as a case may declare its own P_mean
+// (hiding ProbParmDefault's): instantiated where the case is included
+template <typename ProbParmT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void
 initElecNeutral(
   int i,
   int j,
@@ -393,7 +394,7 @@ initElecNeutral(
   amrex::Array4<amrex::Real> const& rhoH,
   amrex::Array4<amrex::Real> const& temp,
   amrex::Array4<amrex::Real> const& nE,
-  ProbParm const& prob_parm)
+  ProbParmT const& prob_parm)
 {
   auto eos = pele::physics::PhysicsType::eos();
 

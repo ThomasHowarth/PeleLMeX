@@ -10,7 +10,16 @@
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
 #include "PeleLMeX_Derive.H"
+// The case, except in PeleLMeX's sources that define PELELMEX_CASE_INDEPENDENT
+// first: they see ProbParm only declared (PeleLM holds it by pointer), so
+// they compile the same for every case. The calls into the case are in
+// PeleLMeX_ProblemHooks.cpp.
+#ifdef PELELMEX_CASE_INDEPENDENT
+struct MyProbParm;
+using ProbParm = MyProbParm;
+#else
 #include "pelelmex_prob.H"
+#endif
 #include "PeleLMeX_DiffusionOp.H"
 #include "DiagBase.H"
 #include "PeleLMeX_FlowControllerData.H"
@@ -150,6 +159,19 @@ public:
   // ReadProblemParameters
   void readProbParm();
   void freeProbParm();
+
+  // The calls into the case, for the sources that do not include it
+  // (PeleLMeX_ProblemHooks.cpp)
+  void setupProbParm();
+  void destroyProbParm();
+  [[nodiscard]] amrex::Real probParmPMean() const;
+  void problemPostAdvance();
+  void problemModifyExtSources(
+    const TimeStamp& a_timestamp_old, const TimeStamp& a_timestamp_new);
+  void problemPatchFlowVariables(int a_lev, amrex::MultiFab& a_state);
+#if NUM_ODE > 0
+  void problemSetOdeNames();
+#endif
 
   // ReadGridFile
   void readGridFile(

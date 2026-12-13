@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <limits>
 #include <string>
 #include <AMReX_Algorithm.H>
@@ -243,21 +244,8 @@ PeleLM::Setup()
   // Initialize BCs
   setBoundaryConditions();
 
-  // Problem parameters
-  prob_parm = new ProbParm{};
-  prob_parm_d = (ProbParm*)amrex::The_Arena()->alloc(sizeof(ProbParm));
-
-  // Problem parameters
-  readProbParm();
-
-  // Initialize ambient pressure
-  // Will be overwritten on restart.
-  m_pOld = prob_parm->P_mean;
-  m_pNew = prob_parm->P_mean;
-
-  // Copy problem parameters into device copy
-  amrex::Gpu::copy(
-    amrex::Gpu::hostToDevice, prob_parm, prob_parm + 1, prob_parm_d);
+  // Problem parameters, and the ambient pressure from them
+  setupProbParm();
 
   // Initialize active control
   initActiveControl();
@@ -1086,10 +1074,10 @@ PeleLM::checkSetupParams()
     amrex::Abort("Plasma models are not yet supported for Manifold EOS");
 #endif
 #ifdef USE_MANIFOLD_EOS
+    const amrex::Real P_mean = probParmPMean();
     if (
-      std::abs(
-        (0.1 * eos_parms.host_parm().Pnom_cgs - prob_parm->P_mean) /
-        prob_parm->P_mean) > 1e-6) {
+      std::abs((0.1 * eos_parms.host_parm().Pnom_cgs - P_mean) / P_mean) >
+      1e-6) {
       amrex::Abort(
         "For Manifold EOS, pressure in manifold model "
         "(manifold.nominal_pressure_cgs) and pressure in PeleLMeX "
@@ -1451,7 +1439,7 @@ PeleLM::variablesSetup()
 #endif
 #if NUM_ODE > 0
     amrex::Print() << " First ODE: " << FIRSTODE << "\n";
-    ProblemSpecificFunctions::set_ode_names(m_ode_names);
+    problemSetOdeNames();
     if (m_ode_names.size() != NUM_ODE) {
       amrex::Abort(
         "ODEQty names improperly set. Adjust set_ode_names in "

@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <PeleLMeX.H>
 #include <turbinflow.H>
 #include <memory>
@@ -32,9 +33,7 @@ PeleLM::~PeleLM()
 
   closeTempFile();
   typical_values.clear();
-  freeProbParm();
-  delete prob_parm;
-  amrex::The_Arena()->free(prob_parm_d);
+  destroyProbParm();
   m_initial_ba.clear();
   m_regrid_ba.clear();
 #ifdef PELE_USE_SPRAY

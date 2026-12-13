@@ -21,6 +21,7 @@ CEXE_sources += PeleLMeX_Tagging.cpp
 CEXE_sources += PeleLMeX_Setup.cpp
 CEXE_sources += PeleLMeX_BC.cpp
 CEXE_sources += PeleLMeX_Plot.cpp
+CEXE_sources += PeleLMeX_ProblemHooks.cpp
 CEXE_sources += PeleLMeX_Advance.cpp
 CEXE_sources += PeleLMeX_Advection.cpp
 CEXE_sources += PeleLMeX_Evolve.cpp

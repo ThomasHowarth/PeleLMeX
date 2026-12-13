@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #include <PeleLMeX.H>
 #include <AMReX_TagBox.H>
 #ifdef AMREX_USE_EB

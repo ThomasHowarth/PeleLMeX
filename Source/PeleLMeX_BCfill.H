@@ -2,6 +2,9 @@
 #define PELELM_BCFILL
 #include <PeleLMeX_Index.H>
 #include <PeleLMeX_MeshMapEvaluator.H>
+#ifdef PELELMEX_CASE_INDEPENDENT
+#error "The boundary fills need the case: drop PELELMEX_CASE_INDEPENDENT here"
+#endif
 #include <pelelmex_prob.H>
 #include <PMFData.H>
 #include <AMReX_PhysBCFunct.H>

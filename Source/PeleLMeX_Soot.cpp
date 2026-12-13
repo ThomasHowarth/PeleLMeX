@@ -1,3 +1,4 @@
+#define PELELMEX_CASE_INDEPENDENT // see PeleLMeX.H
 #ifdef PELE_USE_SOOT
 #include <PeleLMeX.H>
 #include <PeleLMeX_Derive.H>
