@@ -177,6 +177,10 @@ public:
   amrex::Real m_mg_rtol = 1.0e-11;
   amrex::Real m_mg_atol = 1.0e-14;
 
+  // Relative tolerance of a solve: m_mg_rtol, or for the deltaT solves
+  // ("Temperature") peleLM.deltaT_solve_rtol when that is larger
+  [[nodiscard]] amrex::Real solveRelTol(const std::string& a_label) const;
+
   // Empty: keep the operator's default bottom solver
   std::string m_mg_bottom_solver;
   amrex::MultigridType m_mg_type = amrex::MultigridType::geometric;

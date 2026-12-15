@@ -408,6 +408,7 @@ DiffusionOp::diffuse_scalar(
     const std::string& mg_variable = a_label;
     const bool is_species = (mg_variable == "Species");
     const bool is_temperature = (mg_variable == "Temperature");
+    const amrex::Real rtol = solveRelTol(mg_variable);
     if (m_mg_verbose > 0) {
       if (!is_temperature) {
         amrex::Print() << "MLMG: " << mg_variable << " Diffusion\n";
@@ -535,7 +536,7 @@ DiffusionOp::diffuse_scalar(
       gmsolver.setMaxIters(max_iter);
       gmsolver.setPrecondNumIters(m_gmres_precond_iters);
       gmsolver.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
+        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
       if (m_mg_verbose > 0) {
         amrex::Print() << "GMRES(MLMG): " << mg_variable
                        << " diffusion: " << gmsolver.getNumIters()
@@ -549,15 +550,14 @@ DiffusionOp::diffuse_scalar(
       mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
     } else if (!m_pelelm->m_mlmg_fail_plt_residuals) {
       mlmg.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
+        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
     } else {
       mlmg.setThrowException(true);
       mlmg.setConvergenceNormType(amrex::MLMGNormType::bnorm);
 
       try {
         mlmg.solve(
-          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
-          m_mg_atol);
+          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
       } catch (const std::exception& e) {
         amrex::Print() << "\n"
                        << "  *** " << mg_variable
@@ -792,6 +792,7 @@ DiffusionOp::diffuse_scalar(
     const std::string& mg_variable = a_label;
     const bool is_species = (mg_variable == "Species");
     const bool is_temperature = (mg_variable == "Temperature");
+    const amrex::Real rtol = solveRelTol(mg_variable);
     if (m_mg_verbose > 0) {
       if (!is_temperature) {
         amrex::Print() << "MLMG: " << mg_variable << " Diffusion\n";
@@ -917,7 +918,7 @@ DiffusionOp::diffuse_scalar(
       gmsolver.setMaxIters(max_iter);
       gmsolver.setPrecondNumIters(m_gmres_precond_iters);
       gmsolver.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
+        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
       if (m_mg_verbose > 0) {
         amrex::Print() << "GMRES(MLMG): " << mg_variable
                        << " diffusion: " << gmsolver.getNumIters()
@@ -931,15 +932,14 @@ DiffusionOp::diffuse_scalar(
       mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
     } else if (!m_pelelm->m_mlmg_fail_plt_residuals) {
       mlmg.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
+        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
     } else {
       mlmg.setThrowException(true);
       mlmg.setConvergenceNormType(amrex::MLMGNormType::bnorm);
 
       try {
         mlmg.solve(
-          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
-          m_mg_atol);
+          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), rtol, m_mg_atol);
       } catch (const std::exception& e) {
         amrex::Print() << "\n"
                        << "  *** " << mg_variable
@@ -998,6 +998,15 @@ DiffusionOp::diffuse_scalar(
   }
 }
 #endif
+
+amrex::Real
+DiffusionOp::solveRelTol(const std::string& a_label) const
+{
+  if (a_label == "Temperature") {
+    return amrex::max(m_mg_rtol, m_pelelm->m_deltaT_solve_rtol);
+  }
+  return m_mg_rtol;
+}
 
 #ifdef AMREX_USE_HYPRE
 amrex::HypreMLABecLap&
@@ -1070,7 +1079,7 @@ DiffusionOp::compositeSolve(
   try {
     // HypreMLABecLap takes a relative tolerance only (its absolute tolerance
     // must be 0), so diffusion.atol does not apply here
-    op.solve(sol, rhs, m_mg_rtol, 0.0);
+    op.solve(sol, rhs, solveRelTol(mg_variable), 0.0);
   } catch (const std::exception& e) {
     amrex::Abort(
       "HypreMLABecLap solve for " + mg_variable +

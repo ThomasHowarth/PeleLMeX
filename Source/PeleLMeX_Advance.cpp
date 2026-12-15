@@ -211,6 +211,7 @@ PeleLM::Advance(const int is_initIter)
       oneSDC(m_sdcIter, advData, diffData);
     }
     markIRSample(is_initIter);
+    recordTemperatureSlope(is_initIter);
 
     // Post SDC
     averageDownScalars(AmrNewTime);

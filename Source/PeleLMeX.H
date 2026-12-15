@@ -2455,9 +2455,21 @@ public:
   // DeltaT iterations
   int m_deltaT_verbose = 0;
   int m_deltaTIterMax = 10;
+  // Maximum deltaT iterations before the last SDC iteration (<= 0: as above)
+  int m_deltaTIterMaxEarly = 0;
   int m_deltaTIter = 0;
   amrex::Real m_deltaT_norm_max = 1.0e-10;
+  // Relative tolerance of the deltaT linear solves; diffusion.rtol if smaller
+  amrex::Real m_deltaT_solve_rtol = 0.0;
   int m_crashOnDeltaTFail = 1;
+  // Starting temperature of the first SDC iteration's deltaT iterations:
+  // 0: T^n, 1: T^n + dt dT/dt with the rate of change over the last completed
+  // step, kept with the grids it was taken on (see extrapolateTemperatureGuess)
+  int m_deltaT_extrapolate = 0;
+  bool m_Tslope_ok = false;
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_Tslope;
+  void recordTemperatureSlope(int is_initIter);
+  void extrapolateTemperatureGuess();
 
   // Pressure
   amrex::Real m_dpdtFactor = 1.0;

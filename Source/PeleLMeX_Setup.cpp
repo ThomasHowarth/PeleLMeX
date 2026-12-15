@@ -715,7 +715,10 @@ PeleLM::readParameters()
   m_deltaT_verbose = amrex::max<int>(m_verbose - 1, m_deltaT_verbose);
   pp.query("deltaT_verbose", m_deltaT_verbose);
   pp.query("deltaT_iterMax", m_deltaTIterMax);
+  pp.query("deltaT_iterMax_early", m_deltaTIterMaxEarly);
   pp.query("deltaT_tol", m_deltaT_norm_max);
+  pp.query("deltaT_solve_rtol", m_deltaT_solve_rtol);
+  pp.query("deltaT_extrapolate", m_deltaT_extrapolate);
   pp.query("deltaT_crashIfFailing", m_crashOnDeltaTFail);
 
   // -----------------------------------------

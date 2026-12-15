@@ -4,6 +4,7 @@
 #include <PeleLMeX_K.H>
 #include <PeleLMeX_DiffusionOp.H>
 #include <AMReX_PlotFileUtil.H>
+#include <limits>
 #include <memory>
 
 #ifdef AMREX_USE_EB
@@ -1557,6 +1558,9 @@ PeleLM::differentialDiffusionUpdate(
   //------------------------------------------------------------------------
   if (pele::physics::PhysicsType::eos_type::identifier() != "Manifold") {
     // Enthalpy iterative diffusion solve
+    // First SDC iteration: start from T extrapolated in time, if asked
+    extrapolateTemperatureGuess();
+
     // Get the temperature BCRec
     auto bcRecTemp = fetchBCRecArray(TEMP, 1);
 
@@ -1665,7 +1669,14 @@ PeleLM::differentialDiffusionUpdate(
     // tracking
     m_deltaTIter = 0;
 
-    for (int dTiter = 0; dTiter < m_deltaTIterMax &&
+    // Before the last SDC iteration the deltaT iterations may stop early: the
+    // next SDC iteration re-evaluates the diffusion terms from the state left
+    // here, and only the last one sets the enthalpy of the step
+    const bool cap_early = m_sdcIter < m_nSDCmax && m_deltaTIterMaxEarly > 0 &&
+                           m_deltaTIterMaxEarly < m_deltaTIterMax;
+    const int dTiterMax = cap_early ? m_deltaTIterMaxEarly : m_deltaTIterMax;
+
+    for (int dTiter = 0; dTiter < dTiterMax &&
                          (dTiter == 0 || deltaT_norm >= m_deltaT_norm_max);
          ++dTiter) {
 
@@ -1733,7 +1744,8 @@ PeleLM::differentialDiffusionUpdate(
 
       // Check for convergence failure
       if (
-        (dTiter == m_deltaTIterMax - 1) && (deltaT_norm > m_deltaT_norm_max)) {
+        !cap_early && (dTiter == dTiterMax - 1) &&
+        (deltaT_norm > m_deltaT_norm_max)) {
         if (m_crashOnDeltaTFail != 0) {
           amrex::Abort("deltaT_iters not converged !");
         } else {
@@ -1756,6 +1768,82 @@ PeleLM::differentialDiffusionUpdate(
     }
   }
   //------------------------------------------------------------------------
+}
+
+void
+PeleLM::recordTemperatureSlope(int is_initIter)
+{
+  // Rate of change of T over the step just completed, on its grids
+  if (m_deltaT_extrapolate == 0 || is_initIter != 0) {
+    return;
+  }
+  const int nlev = finest_level + 1;
+  m_Tslope.resize(nlev);
+  const amrex::Real dtinv = 1.0 / m_dt;
+  for (int lev = 0; lev < nlev; ++lev) {
+    const auto& Tnew = getLevelDataPtr(lev, AmrNewTime)->state;
+    const auto& Told = getLevelDataPtr(lev, AmrOldTime)->state;
+    if (
+      !m_Tslope[lev] || m_Tslope[lev]->boxArray() != grids[lev] ||
+      m_Tslope[lev]->DistributionMap() != dmap[lev]) {
+      m_Tslope[lev] = std::make_unique<amrex::MultiFab>(
+        grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev));
+    }
+    amrex::MultiFab::LinComb(
+      *m_Tslope[lev], dtinv, Tnew, TEMP, -dtinv, Told, TEMP, 0, 1, 0);
+  }
+  m_Tslope_ok = true;
+}
+
+void
+PeleLM::extrapolateTemperatureGuess()
+{
+  // In the first SDC iteration the deltaT iterations start from T^n. Start
+  // them instead from T^n + dt dT/dt, with the rate of the last completed
+  // step, clipped to the range of T^n: the iterations converge to the same
+  // temperature in fewer steps. Only on the grids that rate was taken on:
+  // after a restart or a regrid the start stays T^n.
+  if (m_deltaT_extrapolate == 0 || m_sdcIter != 1 || !m_Tslope_ok) {
+    return;
+  }
+  const int nlev = finest_level + 1;
+  if (static_cast<int>(m_Tslope.size()) != nlev) {
+    return;
+  }
+  for (int lev = 0; lev < nlev; ++lev) {
+    if (
+      m_Tslope[lev]->boxArray() != grids[lev] ||
+      m_Tslope[lev]->DistributionMap() != dmap[lev]) {
+      return;
+    }
+  }
+
+  amrex::Real Tmin = std::numeric_limits<amrex::Real>::max();
+  amrex::Real Tmax = std::numeric_limits<amrex::Real>::lowest();
+  for (int lev = 0; lev < nlev; ++lev) {
+    const auto& Told = getLevelDataPtr(lev, AmrOldTime)->state;
+    Tmin = amrex::min(Tmin, Told.min(TEMP));
+    Tmax = amrex::max(Tmax, Told.max(TEMP));
+  }
+
+  for (int lev = 0; lev < nlev; ++lev) {
+    auto& Snew = getLevelDataPtr(lev, AmrNewTime)->state;
+    auto const& Sold = getLevelDataPtr(lev, AmrOldTime)->state;
+    auto const& snew_ma = Snew.arrays();
+    auto const& sold_ma = Sold.const_arrays();
+    auto const& slope_ma = m_Tslope[lev]->const_arrays();
+    amrex::ParallelFor(
+      Snew,
+      [snew_ma, sold_ma, slope_ma, Tmin, Tmax,
+       dt = m_dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        const amrex::Real Tguess =
+          sold_ma[box_no](i, j, k, TEMP) + dt * slope_ma[box_no](i, j, k);
+        snew_ma[box_no](i, j, k, TEMP) =
+          amrex::min(Tmax, amrex::max(Tmin, Tguess));
+      });
+  }
+  amrex::Gpu::streamSynchronize();
+  fillPatchTemp(AmrNewTime);
 }
 
 void

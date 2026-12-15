@@ -275,7 +275,10 @@ PeleLMeX algorithm
     peleLM.floor_species = 0               # [OPT, DEF=0] Crudely enforce mass fraction positivity
     peleLM.deltaT_verbose = 0              # [OPT, DEF=max(peleLM.v-1,0)] Verbose of the deltaT iterative solve algorithm
     peleLM.deltaT_iterMax = 5              # [OPT, DEF=10] Maximum number of deltaT iterations
+    peleLM.deltaT_iterMax_early = 2        # [OPT, DEF=0] Maximum number of deltaT iterations in the SDC iterations before the last (0: deltaT_iterMax); these may stop unconverged
     peleLM.deltaT_tol = 1e-10              # [OPT, DEF=1.e-10] Tolerance of the deltaT solve
+    peleLM.deltaT_solve_rtol = 1e-4        # [OPT, DEF=0] Relative tolerance of each deltaT linear solve when larger than diffusion.rtol (the outer deltaT iterations correct the solve error)
+    peleLM.deltaT_extrapolate = 1          # [OPT, DEF=0] Start the first SDC iteration's deltaT iterations from T extrapolated in time with the last step's rate of change (clipped to the range of T^n) instead of T^n
     peleLM.evaluate_vars =...              # [OPT, DEF=""] In evaluate mode, list unitTest: diffTerm, divU, instRR, transportCC
 
     peleLM.spark_verbose = 0               # [OPT, DEF=0] Verbosity of spark ignition
